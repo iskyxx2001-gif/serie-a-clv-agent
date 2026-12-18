@@ -487,34 +487,68 @@ if match_rows:
         w.writeheader()
         w.writerows(match_rows)
 
-# --- APPEND STORICO CLV (SINGOLE GIOCA) ---
+# --- APPEND STORICO CLV (SINGOLE GIOCA, DEDUPLICATO) ---
 run_ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
 clv_fields = [
     "run_utc", "data_match", "match", "mercato", "prob_modello",
     "quota_med", "quota_max_vista", "ev", "edge_mkt", "stake_eur",
     "quota_chiusura_clv", "esito_W_L_V", "pnl_eur",
 ]
-file_exists = os.path.exists(CSV_STORICO_CLV)
-with open(CSV_STORICO_CLV, "a", newline="", encoding="utf-8") as f:
-    w = csv.DictWriter(f, fieldnames=clv_fields)
-    if not file_exists:
-        w.writeheader()
-    for x in gioca_pool:
-        _, stake_s = calcola_stake_combo(x["prob"], x["qr"], is_combo=False)
-        w.writerow({
-            "run_utc": run_ts,
-            "data_match": x["m"]["d"],
-            "match": f"{x['m']['c']} vs {x['m']['t']}",
-            "mercato": x["mkt"],
-            "prob_modello": round(x["prob"], 4),
-            "quota_med": round(x["qr"], 2),
-            "quota_max_vista": round(x["q_max"], 2),
-            "ev": round(x["ev"], 4),
-            "edge_mkt": round(x["edge_mkt"], 4) if x["edge_mkt"] is not None else "",
-            "stake_eur": stake_s,
-            "quota_chiusura_clv": "",
-            "esito_W_L_V": "",
-            "pnl_eur": "",
-        })
 
-print(f"\nSalvati: {CSV_OPERATIVO} ({len(rows_op)} righe), {CSV_MATCH} ({len(match_rows)} gare), aggiornato {CSV_STORICO_CLV} (+{len(gioca_pool)} singole).")
+def _day_key(val: str) -> str:
+    return str(val or "").strip()[:10]
+
+existing_keys = set()
+existing_rows = []
+file_exists = os.path.exists(CSV_STORICO_CLV) and os.path.getsize(CSV_STORICO_CLV) > 0
+
+if file_exists:
+    with open(CSV_STORICO_CLV, "r", newline="", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            existing_rows.append(row)
+            k = (
+                _day_key(row.get("data_match")),
+                (row.get("match") or "").strip(),
+                (row.get("mercato") or "").strip(),
+            )
+            existing_keys.add(k)
+
+nuove_righe = []
+for x in gioca_pool:
+    data_match = x["m"]["d"]
+    match_name = f"{x['m']['c']} vs {x['m']['t']}".strip()
+    mercato_name = (x["mkt"] or "").strip()
+    chiave = (_day_key(data_match), match_name, mercato_name)
+    if chiave in existing_keys:
+        continue
+    existing_keys.add(chiave)
+    _, stake_s = calcola_stake_combo(x["prob"], x["qr"], is_combo=False)
+    nuove_righe.append({
+        "run_utc": run_ts,
+        "data_match": data_match,
+        "match": match_name,
+        "mercato": mercato_name,
+        "prob_modello": round(x["prob"], 4),
+        "quota_med": round(x["qr"], 2),
+        "quota_max_vista": round(x["q_max"], 2),
+        "ev": round(x["ev"], 4),
+        "edge_mkt": round(x["edge_mkt"], 4) if x["edge_mkt"] is not None else "",
+        "stake_eur": stake_s,
+        "quota_chiusura_clv": "",
+        "esito_W_L_V": "",
+        "pnl_eur": "",
+    })
+
+if nuove_righe:
+    with open(CSV_STORICO_CLV, "a", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=clv_fields)
+        if not file_exists:
+            w.writeheader()
+        w.writerows(nuove_righe)
+
+tot_righe = len(existing_rows) + len(nuove_righe)
+print(
+    f"\nSalvati: {CSV_OPERATIVO} ({len(rows_op)} righe), {CSV_MATCH} ({len(match_rows)} gare), "
+    f"aggiornato {CSV_STORICO_CLV} (+{len(nuove_righe)} nuove singole, totale {tot_righe})."
+)
