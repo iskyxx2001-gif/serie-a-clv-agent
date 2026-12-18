@@ -15,7 +15,7 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 import requests
 
-print("1. Avvio pipeline Serie A (v3.2 - Multi-Signal, De-Vig Totals, Risk Control & CLV)...")
+print("1. Avvio pipeline Serie A (v3.3 - Sharp Fair, Market Thresholds, Spread Guard & CLV)...")
 
 try:
     from google.colab import userdata
@@ -44,19 +44,22 @@ SOS_ITERAZIONI = 4
 GIORNI_AVANTI = 7
 
 MARGINE_MINIMO = 0.08
-MIN_EDGE_MKT = 0.08
-RICHIEDI_EDGE_MKT_SEMPRE = False
-MAX_QUOTA_GIOCA = 4.50
-MAX_EDGE_MKT_ACCETTABILE = 0.15
+MIN_EDGE_MKT_H2H = 0.08
+MIN_EDGE_MKT_TOTALS = 0.11        # filtro più severo su Over/Under 2.5
+RICHIEDI_EDGE_MKT_SEMPRE = True
+MAX_QUOTA_GIOCA = 4.20
+MAX_EDGE_MKT_ACCETTABILE = 0.12   # era 0.15: blocca più falsi edge
+MAX_SPREAD_RATIO = 1.22           # blocca mercati con dispersione estrema max/ref
 USARE_MEDIANA_QUOTE = True
 
 SHARP_BOOK_WEIGHTS = {
-    "pinnacle": 2.5,
-    "matchbook": 1.8,
-    "betfair": 1.8,
+    "pinnacle": 3.0,
+    "matchbook": 2.0,
+    "betfair": 2.0,
     "coolbet": 1.3,
     "nordic": 1.2,
 }
+SHARP_KEYWORDS = ("pinnacle", "matchbook", "betfair")
 
 # --- GESTIONE BANKROLL & ESPOSIZIONE ---
 BANKROLL_VIRTUALE = 100.0
@@ -66,8 +69,9 @@ DOPPIA_STAKE_FACTOR = 0.50
 KELLY_FRACTION = 0.10
 CAP_STAKE_PCT = 0.025
 MAX_ESPOSIZIONE_MATCH_PCT = 0.025
+MAX_ESPOSIZIONE_TURNO_PCT = 0.10  # tetto totale sul turno (10% del bankroll)
 
-INCLUDI_DOPPIA_OPERATIVA = True
+INCLUDI_DOPPIA_OPERATIVA = False  # disattivata di default per evitare correlazione con le singole
 MOSTRA_MULTIPLA_TRACKING = True
 
 MAX_GOL_POISSON = 6
@@ -203,17 +207,25 @@ def book_weight(title: str) -> float:
     return 1.0
 
 
+def is_sharp_book(title: str) -> bool:
+    low = (title or "").lower()
+    return any(k in low for k in SHARP_KEYWORDS)
+
+
 def weighted_price(pairs):
     best_price, best_book = max(pairs, key=lambda x: x[0])
     prices = [p for p, _ in pairs]
+    sharp_pairs = [(p, b) for p, b in pairs if is_sharp_book(b)]
     if USARE_MEDIANA_QUOTE:
         med = statistics.median(prices)
         num = sum(p * book_weight(b) for p, b in pairs)
         den = sum(book_weight(b) for _, b in pairs)
         ref = (0.5 * med + 0.5 * (num / den)) if den > 0 else med
         closest_book = min(pairs, key=lambda item: abs(item[0] - ref))[1]
-        return float(ref), f"{closest_book} [w-med]", float(best_price), best_book
-    return float(best_price), best_book, float(best_price), best_book
+        sharp_ref = statistics.median([p for p, _ in sharp_pairs]) if sharp_pairs else ref
+        return float(ref), f"{closest_book} [w-med]", float(best_price), best_book, float(sharp_ref)
+    sharp_ref = statistics.median([p for p, _ in sharp_pairs]) if sharp_pairs else best_price
+    return float(best_price), best_book, float(best_price), best_book, float(sharp_ref)
 
 
 def fetch_odds(api_key):
@@ -318,10 +330,7 @@ def compute_sos_ratings(hist, avg_goal):
 
 
 def form_split_weighted(sq, hist, avg_goal, sos_att, sos_def, match_dt, is_home):
-    if is_home:
-        rec = [p for p in hist if p["c"] == sq][-ULTIME_N:]
-    else:
-        rec = [p for p in hist if p["t"] == sq][-ULTIME_N:]
+    rec = [p for p in hist if (p["c"] == sq if is_home else p["t"] == sq)][-ULTIME_N:]
     n = len(rec)
     if n == 0:
         return avg_goal, avg_goal, 0
@@ -356,12 +365,8 @@ def form_split_weighted(sq, hist, avg_goal, sos_att, sos_def, match_dt, is_home)
 def rest_days_and_factor(sq, hist, match_dt):
     if not match_dt:
         return None, 1.0
-    prev_dts = []
-    for p in hist:
-        if p["c"] == sq or p["t"] == sq:
-            dt = parse_dt(p["d"])
-            if dt and dt < match_dt:
-                prev_dts.append(dt)
+    prev_dts = [parse_dt(p["d"]) for p in hist if p["c"] == sq or p["t"] == sq]
+    prev_dts = [dt for dt in prev_dts if dt and dt < match_dt]
     if not prev_dts:
         return None, 1.0
     days = (match_dt - max(prev_dts)).total_seconds() / 86400.0
@@ -397,18 +402,11 @@ def stima_match(c, t, match_utc, hist, avg_goal, sos_att, sos_def, penalita_map)
     rest_t, f_rest_t = rest_days_and_factor(t, hist, mdt)
 
     lam_c = max(
-        ((fc + st) / 2.0)
-        * FATTORE_CAMPO
-        * penalita_map.get(c, 1.0)
-        * f_rest_c
-        * (0.75 + 0.25 * sos_att.get(c, 1.0)),
+        ((fc + st) / 2.0) * FATTORE_CAMPO * penalita_map.get(c, 1.0) * f_rest_c * (0.75 + 0.25 * sos_att.get(c, 1.0)),
         0.15,
     )
     lam_t = max(
-        (((ft + sc) / 2.0) / math.sqrt(FATTORE_CAMPO))
-        * penalita_map.get(t, 1.0)
-        * f_rest_t
-        * (0.75 + 0.25 * sos_att.get(t, 1.0)),
+        (((ft + sc) / 2.0) / math.sqrt(FATTORE_CAMPO)) * penalita_map.get(t, 1.0) * f_rest_t * (0.75 + 0.25 * sos_att.get(t, 1.0)),
         0.15,
     )
 
@@ -452,20 +450,20 @@ def stima_match(c, t, match_utc, hist, avg_goal, sos_att, sos_def, penalita_map)
 
 def fair_probs_market(mq):
     fair = {}
-    h2h_keys = ("1 (Casa)", "X (Pareggio)", "2 (Trasferta)")
-    if all(k in mq for k in h2h_keys):
-        inv = {k: 1.0 / mq[k][0] for k in h2h_keys}
-        s = sum(inv.values())
-        for k, v in inv.items():
-            fair[k] = v / s
-
-    ou_keys = ("Over 2.5", "Under 2.5")
-    if all(k in mq for k in ou_keys):
-        inv = {k: 1.0 / mq[k][0] for k in ou_keys}
-        s = sum(inv.values())
-        for k, v in inv.items():
-            fair[k] = v / s
+    for keys in (("1 (Casa)", "X (Pareggio)", "2 (Trasferta)"), ("Over 2.5", "Under 2.5")):
+        if all(k in mq for k in keys):
+            # usa sharp_ref (indice 4) per il benchmark fair del mercato
+            inv = {k: 1.0 / mq[k][4] for k in keys}
+            s = sum(inv.values())
+            for k, v in inv.items():
+                fair[k] = v / s
     return fair
+
+
+def min_edge_for_market(mkt: str) -> float:
+    if "2.5" in (mkt or ""):
+        return MIN_EDGE_MKT_TOTALS
+    return MIN_EDGE_MKT_H2H
 
 
 def calcola_stake_combo(prob_tot, quota_tot, is_combo=False):
@@ -481,14 +479,18 @@ def calcola_stake_combo(prob_tot, quota_tot, is_combo=False):
     return round(kelly_adj * 100, 2), round(BANKROLL_VIRTUALE * kelly_adj, 2)
 
 
-def registra_schedina(titolo, badge, combo, rows_out, is_combo=False, save_csv=True, match_exposure=None):
+def registra_schedina(titolo, badge, combo, rows_out, is_combo=False, save_csv=True, match_exposure=None, stake_override=None):
     quota_tot = 1.0
     prob_tot = 1.0
     for x in combo:
         quota_tot *= x["qr"]
         prob_tot *= x["prob"]
     ev_tot = prob_tot * quota_tot - 1.0
-    stake_pct, stake = calcola_stake_combo(prob_tot, quota_tot, is_combo=is_combo)
+    if stake_override is not None:
+        stake = round(stake_override, 2)
+        stake_pct = round((stake / BANKROLL_VIRTUALE) * 100.0, 2)
+    else:
+        stake_pct, stake = calcola_stake_combo(prob_tot, quota_tot, is_combo=is_combo)
 
     if is_combo and match_exposure is not None:
         max_eur = BANKROLL_VIRTUALE * MAX_ESPOSIZIONE_MATCH_PCT
@@ -557,9 +559,7 @@ def esegui_riconciliazione_e_tuning(storico_path: str, matches_raw: list):
         with open(storico_path, "r", newline="", encoding="utf-8") as f:
             rows = list(csv.DictReader(f))
 
-    clv_vals = []
-    pnl_vals = []
-    stake_vals = []
+    clv_vals, pnl_vals, stake_vals = [], [], []
     chiuse_con_clv = 0
 
     for r in rows:
@@ -567,14 +567,9 @@ def esegui_riconciliazione_e_tuning(storico_path: str, matches_raw: list):
             st = float(r.get("stake_eur") or 0)
         except ValueError:
             st = 0.0
-        q_open = r.get("quota_med")
-        q_close = r.get("quota_chiusura_clv")
         esito = (r.get("esito_W_L_V") or "").strip().upper()
-        pnl_raw = r.get("pnl_eur")
-
         try:
-            qo = float(q_open)
-            qc = float(q_close)
+            qo, qc = float(r.get("quota_med")), float(r.get("quota_chiusura_clv"))
             if qo > 1.0 and qc > 1.0:
                 clv_vals.append((qo / qc) - 1.0)
                 if esito in ("W", "L", "V"):
@@ -585,7 +580,7 @@ def esegui_riconciliazione_e_tuning(storico_path: str, matches_raw: list):
         if esito in ("W", "L", "V") and st > 0:
             stake_vals.append(st)
             try:
-                pnl_vals.append(float(pnl_raw))
+                pnl_vals.append(float(r.get("pnl_eur")))
             except (TypeError, ValueError):
                 pass
 
@@ -596,8 +591,7 @@ def esegui_riconciliazione_e_tuning(storico_path: str, matches_raw: list):
         print("CLV medio: n/d (compila 'quota_chiusura_clv').")
 
     if stake_vals and len(pnl_vals) == len(stake_vals):
-        roi = sum(pnl_vals) / sum(stake_vals) * 100.0
-        print(f"ROI / P&L: {roi:+.2f}% / €{sum(pnl_vals):+.2f}")
+        print(f"ROI / P&L: {sum(pnl_vals)/sum(stake_vals)*100:+.2f}% / €{sum(pnl_vals):+.2f}")
     else:
         print("ROI / P&L: n/d (compila 'esito_W_L_V' e 'pnl_eur').")
 
@@ -632,11 +626,7 @@ for m in matches_raw:
             gc, gf = float(ft["home"]), float(ft["away"])
             xg_pair = xg_map.get((utc[:10], c, t))
             gc_eff, gf_eff = xg_pair if xg_pair else (gc, gf)
-            hist.append({
-                "d": utc, "c": c, "t": t,
-                "gc": gc, "gf": gf,
-                "gc_eff": gc_eff, "gf_eff": gf_eff,
-            })
+            hist.append({"d": utc, "c": c, "t": t, "gc": gc, "gf": gf, "gc_eff": gc_eff, "gf_eff": gf_eff})
     elif st in ("SCHEDULED", "TIMED", "POSTPONED"):
         fut.append({"d": utc[:16].replace("T", " "), "utc": utc, "c": c, "t": t})
 
@@ -676,22 +666,20 @@ for m in prossime:
     if q_tuple is None:
         continue
 
-    qr, book, q_max, book_max = q_tuple
+    qr, book, q_max, book_max, sharp_ref = q_tuple
+    spread_ratio = (q_max / max(qr, 1e-6)) if qr > 0 else 1.0
     qg = 1.0 / max(scelto_prob, 1e-6)
     qm = qg * (1.0 + MARGINE_MINIMO)
     ev = scelto_prob * qr - 1.0
     edge_mkt = (scelto_prob - fair_mkt[scelto_mkt]) if scelto_mkt in fair_mkt else None
 
-    anomalia = (qr > MAX_QUOTA_GIOCA) or (
-        edge_mkt is not None and abs(edge_mkt) > MAX_EDGE_MKT_ACCETTABILE
+    anomalia = (
+        (qr > MAX_QUOTA_GIOCA)
+        or (spread_ratio > MAX_SPREAD_RATIO)
+        or (edge_mkt is not None and abs(edge_mkt) > MAX_EDGE_MKT_ACCETTABILE)
     )
-    ok_edge_mkt = (
-        (edge_mkt >= MIN_EDGE_MKT)
-        if (RICHIEDI_EDGE_MKT_SEMPRE or edge_mkt is not None)
-        else True
-    )
-    if RICHIEDI_EDGE_MKT_SEMPRE and edge_mkt is None:
-        ok_edge_mkt = False
+    req_edge = min_edge_for_market(scelto_mkt)
+    ok_edge_mkt = (edge_mkt >= req_edge) if edge_mkt is not None else (not RICHIEDI_EDGE_MKT_SEMPRE)
 
     gioca = (not anomalia) and ok_edge_mkt and (qr >= qm and ev >= MARGINE_MINIMO)
     verdetto = (
@@ -701,27 +689,20 @@ for m in prossime:
 
     analisi.append({
         "m": m, "mkt": scelto_mkt, "prob": scelto_prob, "qr": qr, "book": book,
-        "q_max": q_max, "book_max": book_max, "qg": qg, "qm": qm, "ev": ev,
-        "edge_mkt": edge_mkt, "anomalia": anomalia, "gioca": gioca, "verdetto": verdetto,
+        "q_max": q_max, "book_max": book_max, "sharp_ref": sharp_ref,
+        "qg": qg, "qm": qm, "ev": ev, "edge_mkt": edge_mkt,
+        "anomalia": anomalia, "gioca": gioca, "verdetto": verdetto,
         "lam": (st_res["lam_c"], st_res["lam_t"]),
         "rest": (st_res["rest_c"], st_res["rest_t"]),
     })
 
     match_rows.append({
-        "data_utc": m["d"],
-        "casa": m["c"],
-        "trasferta": m["t"],
-        "mercato": scelto_mkt,
-        "prob_modello": round(scelto_prob, 4),
-        "quota_min": round(qm, 2),
-        "quota_med": round(qr, 2),
-        "book_med": book,
-        "quota_max": round(q_max, 2),
-        "book_max": book_max,
-        "ev": round(ev, 4),
+        "data_utc": m["d"], "casa": m["c"], "trasferta": m["t"], "mercato": scelto_mkt,
+        "prob_modello": round(scelto_prob, 4), "quota_min": round(qm, 2), "quota_med": round(qr, 2),
+        "book_med": book, "quota_max": round(q_max, 2), "book_max": book_max,
+        "sharp_ref": round(sharp_ref, 2), "ev": round(ev, 4),
         "edge_mkt": round(edge_mkt, 4) if edge_mkt is not None else "",
-        "xg_casa": round(st_res["lam_c"], 2),
-        "xg_trasf": round(st_res["lam_t"], 2),
+        "xg_casa": round(st_res["lam_c"], 2), "xg_trasf": round(st_res["lam_t"], 2),
         "riposo_c": st_res["rest_c"] if st_res["rest_c"] is not None else "",
         "riposo_t": st_res["rest_t"] if st_res["rest_t"] is not None else "",
         "verdetto": verdetto,
@@ -736,30 +717,37 @@ for r in sorted(analisi, key=lambda x: x["ev"], reverse=True):
         f"EV {r['ev']*100:+6.1f}% | EdgeMkt {edge_s} | {r['verdetto']}"
     )
 
-# --- OPERATIVO: SINGOLE + DOPPIA CON TETTO ESPOSIZIONE ---
+# --- OPERATIVO: SINGOLE + TETTO TURNO + DOPPIA OPZIONALE ---
 rows_op = []
 match_exposure = {}
 gioca_pool = sorted([x for x in analisi if x["gioca"]], key=lambda x: x["ev"], reverse=True)
+budget_turno_residuo = BANKROLL_VIRTUALE * MAX_ESPOSIZIONE_TURNO_PCT
+singole_giocate = []
 
 for idx, x in enumerate(gioca_pool, 1):
-    m_key = f"{x['m']['c']} vs {x['m']['t']}"
     _, stake_s = calcola_stake_combo(x["prob"], x["qr"], is_combo=False)
-    match_exposure[m_key] = round(match_exposure.get(m_key, 0.0) + stake_s, 2)
-    registra_schedina(f"SINGOLA #{idx}", "CORE / GIOCA", [x], rows_op, is_combo=False, save_csv=True)
+    if stake_s <= 0 or budget_turno_residuo < 0.50:
+        continue
+    stake_eff = min(stake_s, budget_turno_residuo)
+    budget_turno_residuo = round(budget_turno_residuo - stake_eff, 2)
+    m_key = f"{x['m']['c']} vs {x['m']['t']}"
+    match_exposure[m_key] = round(match_exposure.get(m_key, 0.0) + stake_eff, 2)
+    singole_giocate.append(x)
+    registra_schedina(f"SINGOLA #{idx}", "CORE / GIOCA", [x], rows_op, is_combo=False, save_csv=True, stake_override=stake_eff)
 
-if INCLUDI_DOPPIA_OPERATIVA and len(gioca_pool) >= 2:
+if INCLUDI_DOPPIA_OPERATIVA and len(gioca_pool) >= 2 and budget_turno_residuo >= 0.50:
+    _, stake_d = calcola_stake_combo(1.0, 2.0, is_combo=True)
+    stake_d = min(stake_d, budget_turno_residuo)
     registra_schedina(
         "VALORE DOPPIA", "SATELLITE / GIOCA", gioca_pool[:2], rows_op,
-        is_combo=True, save_csv=True, match_exposure=match_exposure,
+        is_combo=True, save_csv=True, match_exposure=match_exposure, stake_override=stake_d,
     )
 
-# --- TRACKING ONLY ---
 if MOSTRA_MULTIPLA_TRACKING:
     if len(gioca_pool) >= 3:
         registra_schedina("TRACKING TRIPLA", "SOLO LOG", gioca_pool[:3], [], is_combo=True, save_csv=False)
     if len(gioca_pool) >= 4:
-        top_ev = gioca_pool[:7]
-        best_4 = max(itertools.combinations(top_ev, 4), key=lambda combo: sum(c["ev"] for c in combo))
+        best_4 = max(itertools.combinations(gioca_pool[:7], 4), key=lambda combo: sum(c["ev"] for c in combo))
         registra_schedina("TRACKING 4X", "SOLO LOG", list(best_4), [], is_combo=True, save_csv=False)
 
 # --- EXPORT CSV ---
@@ -779,7 +767,7 @@ if match_rows:
             fieldnames=[
                 "data_utc", "casa", "trasferta", "mercato", "prob_modello",
                 "quota_min", "quota_med", "book_med", "quota_max", "book_max",
-                "ev", "edge_mkt", "xg_casa", "xg_trasf", "riposo_c", "riposo_t", "verdetto",
+                "sharp_ref", "ev", "edge_mkt", "xg_casa", "xg_trasf", "riposo_c", "riposo_t", "verdetto",
             ],
         )
         w.writeheader()
@@ -802,39 +790,25 @@ file_exists = os.path.exists(CSV_STORICO_CLV) and os.path.getsize(CSV_STORICO_CL
 
 if file_exists:
     with open(CSV_STORICO_CLV, "r", newline="", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
-        for row in reader:
+        for row in csv.DictReader(f):
             existing_rows.append(row)
-            k = (
-                _day_key(row.get("data_match")),
-                (row.get("match") or "").strip(),
-            )
-            existing_keys.add(k)
+            existing_keys.add((_day_key(row.get("data_match")), (row.get("match") or "").strip()))
 
 nuove_righe = []
-for x in gioca_pool:
+for x in singole_giocate:
     data_match = x["m"]["d"]
     match_name = f"{x['m']['c']} vs {x['m']['t']}".strip()
-    mercato_name = (x["mkt"] or "").strip()
     chiave = (_day_key(data_match), match_name)
     if chiave in existing_keys:
         continue
     existing_keys.add(chiave)
     _, stake_s = calcola_stake_combo(x["prob"], x["qr"], is_combo=False)
     nuove_righe.append({
-        "run_utc": run_ts,
-        "data_match": data_match,
-        "match": match_name,
-        "mercato": mercato_name,
-        "prob_modello": round(x["prob"], 4),
-        "quota_med": round(x["qr"], 2),
-        "quota_max_vista": round(x["q_max"], 2),
-        "ev": round(x["ev"], 4),
-        "edge_mkt": round(x["edge_mkt"], 4) if x["edge_mkt"] is not None else "",
-        "stake_eur": stake_s,
-        "quota_chiusura_clv": "",
-        "esito_W_L_V": "",
-        "pnl_eur": "",
+        "run_utc": run_ts, "data_match": data_match, "match": match_name,
+        "mercato": (x["mkt"] or "").strip(), "prob_modello": round(x["prob"], 4),
+        "quota_med": round(x["qr"], 2), "quota_max_vista": round(x["q_max"], 2),
+        "ev": round(x["ev"], 4), "edge_mkt": round(x["edge_mkt"], 4) if x["edge_mkt"] is not None else "",
+        "stake_eur": stake_s, "quota_chiusura_clv": "", "esito_W_L_V": "", "pnl_eur": "",
     })
 
 if nuove_righe:
