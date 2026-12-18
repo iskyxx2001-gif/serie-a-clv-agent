@@ -1,6 +1,6 @@
 data_utc,casa,trasferta,mercato,prob_modello,quota_min,quota_med,book_med,quota_max,book_max,ev,edge_mkt,xg_casa,xg_trasf,verdetto
 2026-12-18 17:30,Frosinone Calcio,SS Lazio,1 (Casa),0.403,2.68,3.1,Coolbet [med],3.35,Unibet (SE),0.2493,0.0973,1.86,1.78,GIOCA
-2026-12-18 19:45,US Lecce,FC Internazionale Milano,1 (Casa),0.3536,3.05,9.17,GTbets [med],10.5,Betfair,2.2425,0.2495,1.69,1.84,ANOMALIA
+2026-12-18 19:45,US Lecce,FC Internazionale Milano,1 (Casa),0.3536,3.05,9.17,GTbets [med],10.5,Betfair,2.2425,0.2492,1.69,1.84,ANOMALIA
 2026-12-19 14:00,US Sassuolo Calcio,Parma Calcio 1913,2 (Trasferta),0.2954,3.66,4.09,BetOnline.ag [med],4.4,Unibet (SE),0.208,0.0647,1.49,1.19,NO_EDGE_MKT
 2026-12-19 17:00,AC Milan,Como 1907,1 (Casa),0.4522,2.39,2.55,Unibet (NL) [med],2.7,1xBet,0.153,0.0825,1.59,1.22,GIOCA
 2026-12-19 19:45,AS Roma,Juventus FC,2 (Trasferta),0.3065,3.52,3.9,Tipico [med],4.21,1xBet,0.1953,0.0639,1.84,1.48,NO_EDGE_MKT
