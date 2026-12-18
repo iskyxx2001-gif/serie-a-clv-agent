@@ -15,7 +15,7 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 import requests
 
-print("1. Avvio pipeline Serie A (v3.9 - Sharp Fair, 1T/2T Shadow, Doppie/Triple & Atomic CSV)...")
+print("1. Avvio pipeline Serie A (v4.0 - Sharp Fair, 1T/2T Shadow, Doppie/Triple & Atomic CSV)...")
 
 try:
     from google.colab import userdata
@@ -55,7 +55,7 @@ USARE_MEDIANA_QUOTE = True
 
 # --- MERCATI 1T / 2T (PEPITOS) ---
 ABILITA_MERCATI_FRAZIONI = True
-FRAZIONI_IN_SHADOW = False         # Valuta e abilita frazioni reali nelle schedine
+FRAZIONI_IN_SHADOW = True          # Shadow attivo finché OddsAPI non espone 1T/2T
 CONSENTI_FRAZIONI_IN_SCHEDINE = True
 CONSENTI_FRAZIONI_CON_QUOTA_FAIR = False
 FRAZIONI_STAKE_FACTOR = 0.50       # riduce lo stake sulle frazioni quando mancano quote reali
@@ -263,10 +263,13 @@ def weighted_price(pairs):
     return float(best_price), best_book, float(best_price), best_book, float(sharp_ref)
 
 
+RICHIEDI_FRAZIONI_ODDS_API = False  # Disabilitato di default: evita HTTP 422 e doppio consumo crediti
+
+
 def fetch_odds(api_key):
     if not api_key:
         return {}, set(), set()
-    markets_param = "h2h,totals,h2h_h1,totals_h1" if ABILITA_MERCATI_FRAZIONI else "h2h,totals"
+    markets_param = "h2h,totals,h2h_h1,totals_h1" if (ABILITA_MERCATI_FRAZIONI and RICHIEDI_FRAZIONI_ODDS_API) else "h2h,totals"
     try:
         evs = req_api(
             f"https://api.the-odds-api.com/v4/sports/{SPORT_KEY_ODDS}/odds",
@@ -275,16 +278,20 @@ def fetch_odds(api_key):
             tag="OddsAPI",
         )
     except Exception as e:
-        print("[!] OddsAPI mercati estesi non disponibili, riprovo con h2h,totals:", e)
-        try:
-            evs = req_api(
-                f"https://api.the-odds-api.com/v4/sports/{SPORT_KEY_ODDS}/odds",
-                headers={},
-                params={"apiKey": api_key, "regions": "eu", "markets": "h2h,totals", "oddsFormat": "decimal"},
-                tag="OddsAPI",
-            )
-        except Exception as e2:
-            print("[!] OddsAPI errore:", e2)
+        if markets_param != "h2h,totals":
+            print("[!] OddsAPI mercati estesi non disponibili, riprovo con h2h,totals:", e)
+            try:
+                evs = req_api(
+                    f"https://api.the-odds-api.com/v4/sports/{SPORT_KEY_ODDS}/odds",
+                    headers={},
+                    params={"apiKey": api_key, "regions": "eu", "markets": "h2h,totals", "oddsFormat": "decimal"},
+                    tag="OddsAPI",
+                )
+            except Exception as e2:
+                print("[!] OddsAPI errore:", e2)
+                return {}, set(), set()
+        else:
+            print("[!] OddsAPI errore:", e)
             return {}, set(), set()
 
     raccolta = {}
@@ -645,6 +652,7 @@ def registra_schedina(titolo, badge, combo, rows_out, is_combo=False, save_csv=T
 
 def esegui_riconciliazione_e_tuning(storico_path: str, matches_raw: list):
     aggiornate = 0
+    esterno_eseguito = False
     if os.path.exists("riconcilia_clv.py"):
         try:
             mod = importlib.import_module("riconcilia_clv")
@@ -652,8 +660,10 @@ def esegui_riconciliazione_e_tuning(storico_path: str, matches_raw: list):
                 res = mod.riconcilia(storico_path, matches_raw)
                 if isinstance(res, int):
                     aggiornate = res
+                esterno_eseguito = True
             elif hasattr(mod, "main"):
                 mod.main()
+                esterno_eseguito = True
         except Exception as e:
             print(f"[!] Riconciliazione esterna non eseguita: {e}")
 
@@ -817,6 +827,7 @@ for m in prossime:
 
     anomalia = (
         (qr > MAX_QUOTA_GIOCA)
+        or (q_max > MAX_QUOTA_GIOCA * 1.5)
         or (spread_ratio > MAX_SPREAD_RATIO)
         or (edge_mkt is not None and abs(edge_mkt) > MAX_EDGE_MKT_ACCETTABILE)
     )
