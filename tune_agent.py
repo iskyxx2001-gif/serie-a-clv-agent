@@ -1,156 +1,76 @@
 import os
-import re
-import shutil
-import unicodedata
-from datetime import datetime
 import pandas as pd
-import requests
-
-try:
-    from google.colab import userdata
-    v = userdata.get("FOOTBALL_DATA_KEY")
-    if v and not os.getenv("FOOTBALL_DATA_KEY"):
-        os.environ["FOOTBALL_DATA_KEY"] = v
-except Exception:
-    pass
-
-FOOTBALL_DATA_KEY = os.getenv("FOOTBALL_DATA_KEY", "")
-if not FOOTBALL_DATA_KEY:
-    raise RuntimeError("Manca FOOTBALL_DATA_KEY nei Secrets di Colab o in os.environ.")
 
 CSV_STORICO_CLV = "storico_giocate_clv.csv"
-CAMPIONATO = "SA"
 
-ALIAS = {
-    "internazionale": "FC Internazionale Milano",
-    "inter": "FC Internazionale Milano",
-    "inter milan": "FC Internazionale Milano",
-    "fc internazionale": "FC Internazionale Milano",
-    "fc internazionale milano": "FC Internazionale Milano",
-    "ac milan": "AC Milan",
-    "milan": "AC Milan",
-    "juventus": "Juventus FC",
-    "as roma": "AS Roma",
-    "roma": "AS Roma",
-    "ss lazio": "SS Lazio",
-    "lazio": "SS Lazio",
-    "ssc napoli": "SSC Napoli",
-    "napoli": "SSC Napoli",
-    "atalanta": "Atalanta BC",
-    "atalanta bc": "Atalanta BC",
-    "acf fiorentina": "ACF Fiorentina",
-    "fiorentina": "ACF Fiorentina",
-    "bologna": "Bologna FC 1909",
-    "bologna fc 1909": "Bologna FC 1909",
-    "torino": "Torino FC",
-    "cagliari": "Cagliari Calcio",
-    "genoa": "Genoa CFC",
-    "udinese": "Udinese Calcio",
-    "parma": "Parma Calcio 1913",
-    "sassuolo": "US Sassuolo Calcio",
-    "lecce": "US Lecce",
-    "frosinone": "Frosinone Calcio",
-    "venezia": "Venezia FC",
-    "monza": "AC Monza",
-    "como": "Como 1907",
-}
 
-def strip_accents(s: str) -> str:
-    normed = unicodedata.normalize("NFKD", s or "")
-    return "".join(ch for ch in normed if not unicodedata.combining(ch))
+def valuta_candidato(df_chiuso: pd.DataFrame, min_edge_mkt: float = 0.08, max_quota: float = 4.50):
+    sub = df_chiuso.copy()
+    sub["quota_med"] = pd.to_numeric(sub["quota_med"], errors="coerce")
+    sub["quota_chiusura_clv"] = pd.to_numeric(sub["quota_chiusura_clv"], errors="coerce")
+    sub["edge_mkt"] = pd.to_numeric(sub["edge_mkt"], errors="coerce")
 
-def norm(s: str) -> str:
-    cleaned = re.sub(r"\s+", " ", strip_accents((s or "").strip().lower()))
-    return ALIAS.get(cleaned, s.strip() if s else "")
+    mask = (sub["quota_med"] <= max_quota) & (
+        sub["edge_mkt"].isna() | (sub["edge_mkt"] >= min_edge_mkt)
+    )
+    s = sub[mask].dropna(subset=["quota_med", "quota_chiusura_clv"])
+    if len(s) < 30:
+        return None  # campione troppo piccolo per promuovere modifiche
 
-def valuta_esito(mercato: str, gc: int, gf: int) -> str:
-    m = (mercato or "").strip().lower()
-    if m.startswith("1"):
-        return "W" if gc > gf else "L"
-    if m.startswith("2"):
-        return "W" if gf > gc else "L"
-    if m.startswith("x"):
-        return "W" if gc == gf else "L"
-    if "over 2.5" in m:
-        return "W" if (gc + gf) >= 3 else "L"
-    if "under 2.5" in m:
-        return "W" if (gc + gf) <= 2 else "L"
-    if "goal" in m or "btts" in m:
-        return "W" if (gc >= 1 and gf >= 1) else "L"
-    if "no goal" in m:
-        return "W" if (gc == 0 or gf == 0) else "L"
-    return ""
+    clv = (s["quota_med"] / s["quota_chiusura_clv"] - 1.0).mean()
+    pnl = pd.to_numeric(s["pnl_eur"], errors="coerce").fillna(0.0).sum()
+    stake = pd.to_numeric(s["stake_eur"], errors="coerce").fillna(0.0).sum()
+    roi = (pnl / stake) if stake > 0 else 0.0
+    return {"n": len(s), "clv": clv, "roi": roi}
 
-if not os.path.exists(CSV_STORICO_CLV):
-    raise FileNotFoundError(f"{CSV_STORICO_CLV} non trovato.")
 
-resp = requests.get(
-    f"https://api.football-data.org/v4/competitions/{CAMPIONATO}/matches",
-    headers={"X-Auth-Token": FOOTBALL_DATA_KEY},
-    params={"status": "FINISHED"},
-    timeout=25,
-)
-resp.raise_for_status()
-matches = resp.json().get("matches", [])
+def main() -> None:
+    if not os.path.exists(CSV_STORICO_CLV):
+        print(f"[!] {CSV_STORICO_CLV} non trovato: salto tuning.")
+        return
 
-risultati = {}
-for m in matches:
-    ft = (m.get("score") or {}).get("fullTime") or {}
-    gc, gf = ft.get("home"), ft.get("away")
-    if gc is None or gf is None:
-        continue
-    c = norm((m.get("homeTeam") or {}).get("name", ""))
-    t = norm((m.get("awayTeam") or {}).get("name", ""))
-    utc_day = (m.get("utcDate") or "")[:10]
-    risultati[(c, t, utc_day)] = (int(gc), int(gf))
-    risultati.setdefault((c, t, ""), (int(gc), int(gf)))
+    df_clv = pd.read_csv(CSV_STORICO_CLV)
+    print(f"Righe totali in storico: {len(df_clv)}")
 
-backup_name = f"storico_giocate_clv_backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
-shutil.copy2(CSV_STORICO_CLV, backup_name)
-
-df = pd.read_csv(CSV_STORICO_CLV, dtype={"esito_W_L_V": "object"})
-aggiornate = 0
-
-for idx, row in df.iterrows():
-    raw_esito = row.get("esito_W_L_V")
-    esito_attuale = "" if pd.isna(raw_esito) else str(raw_esito).strip().upper()
-    pnl_attuale = pd.to_numeric(row.get("pnl_eur"), errors="coerce")
-    if esito_attuale in ("W", "L", "V") and pd.notna(pnl_attuale):
-        continue
-
-    match_str = "" if pd.isna(row.get("match")) else str(row.get("match"))
-    if " vs " not in match_str:
-        continue
-    c_raw, t_raw = match_str.split(" vs ", 1)
-    c, t = norm(c_raw), norm(t_raw)
-    data_day = "" if pd.isna(row.get("data_match")) else str(row.get("data_match"))[:10]
-
-    res = risultati.get((c, t, data_day)) or risultati.get((c, t, ""))
-    if not res:
-        continue
-
-    gc, gf = res
-    mercato_str = "" if pd.isna(row.get("mercato")) else str(row.get("mercato"))
-    esito = valuta_esito(mercato_str, gc, gf)
-    if not esito:
-        continue
-
-    quota = pd.to_numeric(row.get("quota_med"), errors="coerce")
-    stake = pd.to_numeric(row.get("stake_eur"), errors="coerce")
-    if pd.isna(quota) or pd.isna(stake):
-        continue
-
-    if esito == "W":
-        pnl = round(float(stake) * (float(quota) - 1.0), 2)
-    elif esito == "L":
-        pnl = round(-float(stake), 2)
+    if "quota_piazzata" in df_clv.columns:
+        q_presa = pd.to_numeric(df_clv["quota_piazzata"], errors="coerce").fillna(
+            pd.to_numeric(df_clv.get("quota_med"), errors="coerce")
+        )
     else:
-        pnl = 0.0
+        q_presa = pd.to_numeric(df_clv.get("quota_med"), errors="coerce")
 
-    df.at[idx, "esito_W_L_V"] = esito
-    df.at[idx, "pnl_eur"] = pnl
-    aggiornate += 1
+    q_chiusura = pd.to_numeric(df_clv.get("quota_chiusura_clv"), errors="coerce")
+    stake = pd.to_numeric(df_clv.get("stake_eur"), errors="coerce")
+    pnl = pd.to_numeric(df_clv.get("pnl_eur"), errors="coerce")
 
-df.to_csv(CSV_STORICO_CLV, index=False)
-print(f"Backup creato: {backup_name} | Righe aggiornate: {aggiornate}")
-display(df.tail(15))
+    mask_clv = q_presa.notna() & (q_presa > 1.0) & q_chiusura.notna() & (q_chiusura > 1.0)
+    if mask_clv.any():
+        clv_pct = (q_presa[mask_clv] / q_chiusura[mask_clv] - 1.0) * 100.0
+        beat_rate = (clv_pct > 0).mean() * 100.0
+        print(f"CLV medio ({mask_clv.sum()} giocate): {clv_pct.mean():+.2f}% | Battuta chiusura: {beat_rate:.1f}%")
+    else:
+        print("CLV medio: n/d (compila 'quota_chiusura_clv').")
+
+    mask_pnl = stake.notna() & (stake > 0) & pnl.notna()
+    if mask_pnl.any():
+        tot_stake = stake[mask_pnl].sum()
+        tot_pnl = pnl[mask_pnl].sum()
+        roi_pct = (tot_pnl / tot_stake) * 100.0
+        esiti = df_clv.loc[mask_pnl, "esito_W_L_V"].astype(str).str.strip().str.upper()
+        wl = esiti[esiti.isin(["W", "L"])]
+        win_rate_txt = f"{(wl == 'W').mean() * 100.0:.1f}% ({(wl == 'W').sum()}/{len(wl)})" if len(wl) else "n/d"
+        print(f"P&L totale: EUR {tot_pnl:+.2f} su EUR {tot_stake:.2f} | ROI: {roi_pct:+.2f}% | Win Rate (W/L): {win_rate_txt}")
+    else:
+        print("ROI / P&L: n/d (compila 'esito_W_L_V' e 'pnl_eur').")
+
+    cand = valuta_candidato(df_clv)
+    if cand is None:
+        print("Shadow tuning: campione < 30 giocate chiuse con CLV, nessuna modifica candidata.")
+    else:
+        print(f"Shadow tuning (n={cand['n']}): CLV={cand['clv']*100:+.2f}%, ROI={cand['roi']*100:+.2f}%")
+
+    print(df_clv.tail(15).to_string(index=False))
+
+
+if __name__ == "__main__":
+    main()
