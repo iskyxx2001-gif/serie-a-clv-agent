@@ -1,7 +1,6 @@
 tipo,badge,n_eventi,eventi,prob_stimata,quota_tot,ev,stake_pct,stake_eur,potenziale_eur
-SINGOLA #1,CORE / GIOCA,1,US Sassuolo Calcio vs Parma Calcio 1913 [2 (Trasferta) @4.20 Codere (IT) [w-med]],0.3312,4.2,0.3902,1.5,1.5,6.3
-SINGOLA #2,CORE / GIOCA,1,AC Milan vs Como 1907 [1 (Casa) @2.55 Unibet (NL) [w-med]],0.5237,2.55,0.3349,1.5,1.5,3.82
-SINGOLA #3,CORE / GIOCA,1,Atalanta BC vs SSC Napoli [1 (Casa) @2.50 Codere (IT) [w-med]],0.516,2.5,0.2887,1.5,1.5,3.75
-SINGOLA #4,CORE / GIOCA,1,Torino FC vs Cagliari Calcio [Over 2.5 @2.08 Unibet (SE) [w-med]],0.5935,2.08,0.2345,1.5,1.5,3.12
-SINGOLA #5,CORE / GIOCA,1,ACF Fiorentina vs Bologna FC 1909 [Over 2.5 @1.93 LeoVegas (SE) [w-med]],0.6242,1.93,0.2046,1.5,1.5,2.89
-SINGOLA #6,CORE / GIOCA,1,AS Roma vs Juventus FC [Over 2.5 @1.68 LeoVegas (SE) [w-med]],0.6948,1.68,0.1668,1.5,1.5,2.52
+SINGOLA #1,CORE / GIOCA,1,US Sassuolo Calcio vs Parma Calcio 1913 [2 (Trasferta) @4.20 Codere (IT) [w-med]],0.3315,4.2,0.3915,1.5,1.5,6.3
+SINGOLA #2,CORE / GIOCA,1,Atalanta BC vs SSC Napoli [1 (Casa) @2.50 Codere (IT) [w-med]],0.5163,2.5,0.2894,1.5,1.5,3.75
+SINGOLA #3,CORE / GIOCA,1,Torino FC vs Cagliari Calcio [Over 2.5 @2.08 Unibet (SE) [w-med]],0.5948,2.08,0.237,1.5,1.5,3.12
+SINGOLA #4,CORE / GIOCA,1,ACF Fiorentina vs Bologna FC 1909 [Over 2.5 @1.93 LeoVegas (SE) [w-med]],0.6233,1.93,0.2028,1.5,1.5,2.89
+SINGOLA #5,CORE / GIOCA,1,AS Roma vs Juventus FC [Over 2.5 @1.68 LeoVegas (SE) [w-med]],0.6941,1.68,0.1655,1.5,1.5,2.52
