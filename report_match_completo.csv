@@ -6,6 +6,6 @@ data_utc,casa,trasferta,mercato,prob_modello,quota_min,quota_med,book_med,quota_
 2026-12-19 19:45,AS Roma,Juventus FC,Over 2.5,0.6948,1.55,1.7,Coolbet [w-med],1.78,1xBet,1.7,0.1788,0.1383,2.52,1.09,6.3,5.0,GIOCA
 2026-12-20 11:30,ACF Fiorentina,Bologna FC 1909,Over 2.5,0.6242,1.73,1.93,Coolbet [w-med],2.04,Matchbook,2.01,0.2034,0.1363,1.66,1.57,6.8,7.7,GIOCA
 2026-12-20 14:00,Torino FC,Cagliari Calcio,Over 2.5,0.5935,1.82,2.08,Unibet (SE) [w-med],2.17,1xBet,2.14,0.2333,0.1353,1.86,1.22,7.0,8.0,GIOCA
-2026-12-20 14:00,Venezia FC,AC Monza,2 (Trasferta),0.3291,3.28,3.14,Coolbet [w-med],3.31,1xBet,3.3,0.0343,0.029,1.54,1.36,8.0,5.8,SALTA
+2026-12-20 14:00,Venezia FC,AC Monza,2 (Trasferta),0.3291,3.28,3.14,Coolbet [w-med],3.31,1xBet,3.25,0.0337,0.0247,1.54,1.36,8.0,5.8,SALTA
 2026-12-20 17:00,Genoa CFC,Udinese Calcio,Over 2.5,0.5629,1.92,2.31,Unibet (NL) [w-med],2.46,Matchbook,2.46,0.2991,0.1629,1.78,1.16,6.0,8.9,ANOMALIA
 2026-12-20 19:45,Atalanta BC,SSC Napoli,1 (Casa),0.516,2.09,2.55,Coolbet [w-med],2.7,Unibet (SE),2.64,0.3151,0.1401,1.95,1.31,6.1,7.0,GIOCA
