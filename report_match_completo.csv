@@ -2,8 +2,13 @@ data_utc,casa,trasferta,mercato,prob_modello,quota_min,quota_med,book_med,quota_
 2026-12-18 17:30,Frosinone Calcio,SS Lazio,Over 2.5,0.7724,1.4,1.32,Nordic Bet [w-med],1.33,Betsson,1.32,0.0232,0.0568,2.28,1.81,6.9,5.2,SALTA
 2026-12-18 19:45,US Lecce,FC Internazionale Milano,Over 2.5,0.6774,1.59,1.45,Nordic Bet [w-med],1.46,Betsson,1.45,-0.0146,0.0242,1.43,2.07,6.1,5.2,SALTA
 2026-12-19 14:00,US Sassuolo Calcio,Parma Calcio 1913,2 (Trasferta),0.3312,3.26,4.08,BetOnline.ag [w-med],4.4,Unibet (SE),4.3,0.3524,0.1,1.43,1.29,6.9,5.9,GIOCA
+<<<<<<< Updated upstream
 2026-12-19 17:00,AC Milan,Como 1907,1 (Casa),0.5237,2.06,2.55,Unibet (NL) [w-med],2.7,1xBet,2.7,0.3371,0.1548,1.94,1.27,5.9,6.9,ANOMALIA
 2026-12-19 19:45,AS Roma,Juventus FC,Over 2.5,0.6948,1.55,1.7,Nordic Bet [w-med],1.79,1xBet,1.7,0.1793,0.1392,2.52,1.09,6.3,5.0,ANOMALIA
+=======
+2026-12-19 17:00,AC Milan,Como 1907,1 (Casa),0.5237,2.06,2.55,Coolbet [w-med],2.7,1xBet,2.7,0.3365,0.1548,1.94,1.27,5.9,6.9,ANOMALIA
+2026-12-19 19:45,AS Roma,Juventus FC,Over 2.5,0.6948,1.55,1.7,Coolbet [w-med],1.79,1xBet,1.7,0.179,0.139,2.52,1.09,6.3,5.0,ANOMALIA
+>>>>>>> Stashed changes
 2026-12-20 11:30,ACF Fiorentina,Bologna FC 1909,Over 2.5,0.6242,1.73,1.92,Nordic Bet [w-med],2.02,Matchbook,2.0,0.2015,0.1344,1.66,1.57,6.8,7.7,ANOMALIA
 2026-12-20 14:00,Torino FC,Cagliari Calcio,Over 2.5,0.5935,1.82,2.07,Unibet (SE) [w-med],2.17,1xBet,2.16,0.2303,0.139,1.86,1.22,7.0,8.0,ANOMALIA
 2026-12-20 14:00,Venezia FC,AC Monza,2 (Trasferta),0.3291,3.28,3.11,Coolbet [w-med],3.31,1xBet,3.25,0.0248,0.0266,1.54,1.36,8.0,5.8,SALTA
