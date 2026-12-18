@@ -15,7 +15,7 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 import requests
 
-print("1. Avvio pipeline Serie A (v3.4 - Sharp Fair, 1T/2T Shadow, Atomic CSV & CLV)...")
+print("1. Avvio pipeline Serie A (v3.8 - Sharp Fair, 1T/2T Shadow, Doppie/Triple & Atomic CSV)...")
 
 try:
     from google.colab import userdata
@@ -55,7 +55,12 @@ USARE_MEDIANA_QUOTE = True
 
 # --- MERCATI 1T / 2T (PEPITOS) ---
 ABILITA_MERCATI_FRAZIONI = True
-FRAZIONI_IN_SHADOW = True          # True = logga e valuta senza entrare in GIOCA core
+FRAZIONI_IN_SHADOW = False         # Valuta e abilita frazioni reali nelle schedine
+CONSENTI_FRAZIONI_IN_SCHEDINE = True
+CONSENTI_FRAZIONI_CON_QUOTA_FAIR = False
+FRAZIONI_STAKE_FACTOR = 0.50       # riduce lo stake sulle frazioni quando mancano quote reali
+MAX_FRAZIONI_PER_TURNO = 2
+MIN_PROB_FRAZIONE_SCHEDINA = 0.65
 LINEE_FRAZIONI = (0.5, 1.5, 2.5)
 QUOTA_1T_DEFAULT = 0.44            # quota media gol/xG nel 1° tempo se manca HT reale
 QUOTA_2T_DEFAULT = 0.56            # quota media gol/xG nel 2° tempo se manca HT reale
@@ -70,22 +75,25 @@ SHARP_BOOK_WEIGHTS = {
 SHARP_KEYWORDS = ("pinnacle", "matchbook", "betfair")
 
 # --- GESTIONE BANKROLL & ESPOSIZIONE ---
-BANKROLL_VIRTUALE = 100.0
+BANKROLL_VIRTUALE = 500.0          # alzato da 100€ a 500€
 USA_FLAT_STAKE = True
-FLAT_STAKE_PCT = 0.015
-DOPPIA_STAKE_FACTOR = 0.50
+FLAT_STAKE_PCT = 0.02              # 2% per singola (€10,00 su €500)
+DOPPIA_STAKE_FACTOR = 0.50         # 1% per doppia (€5,00)
+TRIPLA_STAKE_FACTOR = 0.25         # 0.5% per tripla (€2,50)
 KELLY_FRACTION = 0.10
-CAP_STAKE_PCT = 0.025
-MAX_ESPOSIZIONE_MATCH_PCT = 0.025
-MAX_ESPOSIZIONE_TURNO_PCT = 0.10
+CAP_STAKE_PCT = 0.04               # tetto singolo alzato al 4%
+MAX_ESPOSIZIONE_MATCH_PCT = 0.05   # max 5% su singola partita (€25,00)
+MAX_ESPOSIZIONE_TURNO_PCT = 0.20   # tetto totale turno alzato al 20% (€100,00)
 
-INCLUDI_DOPPIA_OPERATIVA = False
+INCLUDI_DOPPIA_OPERATIVA = True
+INCLUDI_TRIPLA_OPERATIVA = True
 MOSTRA_MULTIPLA_TRACKING = True
 
 MAX_GOL_POISSON = 6
 CSV_OPERATIVO = "report_schedine_dettagliato.csv"
 CSV_MATCH = "report_match_completo.csv"
 CSV_STORICO_CLV = "storico_giocate_clv.csv"
+CSV_SHADOW_FRAZIONI = "shadow_frazioni_1t_2t.csv"
 CSV_XG_STORICO = "xg_storico_serie_a.csv"
 CSV_ASSENZE = "assenze_serie_a.csv"
 MIN_CAMPIONE_TUNING = 30
@@ -771,7 +779,7 @@ for m in prossime:
             "quota_med": round(qr_f, 2) if qr_f else "",
             "ev": round(ev_f, 4) if ev_f is not None else "",
             "edge_mkt": round(edge_f, 4) if edge_f is not None else "",
-            "modalita": "SHADOW" if FRAZIONI_IN_SHADOW else "ATTIVO",
+            "modalita": "ATTIVO_SCHEDINE" if (ABILITA_MERCATI_FRAZIONI and CONSENTI_FRAZIONI_IN_SCHEDINE) else "SHADOW",
         })
 
     best_mkt = st_res["best_mkt"]
@@ -834,6 +842,36 @@ for m in prossime:
         "verdetto": verdetto,
     })
 
+    if ABILITA_MERCATI_FRAZIONI and CONSENTI_FRAZIONI_IN_SCHEDINE:
+        for f_mkt, f_prob in st_res["frazioni_best"]:
+            if f_prob < MIN_PROB_FRAZIONE_SCHEDINA:
+                continue
+            q_f = mq.get(f_mkt)
+            if q_f:
+                qr_f, book_f, q_max_f, book_max_f, sharp_ref_f = q_f
+                ev_f = f_prob * qr_f - 1.0
+                edge_f = (f_prob - fair_mkt[f_mkt]) if f_mkt in fair_mkt else None
+                qg_f = 1.0 / max(f_prob, 1e-6)
+                qm_f = qg_f * (1.0 + MARGINE_MINIMO)
+                ok_f = (qr_f <= MAX_QUOTA_GIOCA) and (qr_f >= qm_f) and (ev_f >= MARGINE_MINIMO)
+                if edge_f is not None:
+                    ok_f = ok_f and (edge_f >= MIN_EDGE_MKT_FRAZIONI) and (abs(edge_f) <= MAX_EDGE_MKT_ACCETTABILE)
+                gia_presente = any(
+                    a["m"]["c"] == m["c"] and a["m"]["t"] == m["t"] and a["mkt"] == f_mkt
+                    for a in analisi
+                )
+                if ok_f and not gia_presente:
+                    analisi.append({
+                        "m": m, "mkt": f_mkt, "prob": f_prob, "qr": qr_f, "book": book_f,
+                        "q_max": q_max_f, "book_max": book_max_f, "sharp_ref": sharp_ref_f,
+                        "qg": qg_f, "qm": qm_f, "ev": ev_f, "edge_mkt": edge_f,
+                        "anomalia": False, "gioca": True, "verdetto": "GIOCA_FRAZIONE",
+                        "is_frazione": True, "usa_fair": False,
+                        "lam": (st_res["lam_c"], st_res["lam_t"]),
+                        "rest": (st_res["rest_c"], st_res["rest_t"]),
+                    })
+
+
 print("\n=== TABELLA MATCH (ORDINATA PER EV) ===")
 for r in sorted(analisi, key=lambda x: x["ev"], reverse=True):
     edge_s = f"{r['edge_mkt']*100:+.1f}%" if r["edge_mkt"] is not None else "n/d"
@@ -849,15 +887,23 @@ if frazioni_shadow_rows:
         q_txt = f"Med {fr['quota_med']:.2f}" if fr["quota_med"] != "" else "no quota"
         print(f"- {fr['data_utc']} | {fr['casa']} vs {fr['trasferta']} | {fr['mercato']:<14} | Model {fr['prob_modello']*100:.1f}% | Fair @{fr['quota_fair']:.2f} | {q_txt}")
 
-# --- OPERATIVO: SINGOLE + TETTO TURNO + DOPPIA OPZIONALE ---
+# --- OPERATIVO: SINGOLE + DOPPIA + TRIPLA + TETTO TURNO ---
 rows_op = []
 match_exposure = {}
-gioca_pool = sorted([x for x in analisi if x["gioca"]], key=lambda x: x["ev"], reverse=True)
+core_gioca_pool = sorted([x for x in analisi if x["gioca"] and not x.get("is_frazione")], key=lambda x: x["ev"], reverse=True)
+frazioni_pool = sorted(
+    [x for x in analisi if x["gioca"] and x.get("is_frazione")],
+    key=lambda x: (not x.get("usa_fair", False), x["ev"], x["prob"]),
+    reverse=True,
+)[:MAX_FRAZIONI_PER_TURNO]
+gioca_pool = core_gioca_pool + frazioni_pool
 budget_turno_residuo = BANKROLL_VIRTUALE * MAX_ESPOSIZIONE_TURNO_PCT
 singole_giocate = []
 
 for idx, x in enumerate(gioca_pool, 1):
     _, stake_s = calcola_stake_combo(x["prob"], x["qr"], is_combo=False)
+    if x.get("is_frazione"):
+        stake_s = round(stake_s * FRAZIONI_STAKE_FACTOR, 2)
     if stake_s <= 0 or budget_turno_residuo < 0.50:
         continue
     stake_eff = min(stake_s, budget_turno_residuo)
@@ -865,19 +911,30 @@ for idx, x in enumerate(gioca_pool, 1):
     m_key = f"{x['m']['c']} vs {x['m']['t']}"
     match_exposure[m_key] = round(match_exposure.get(m_key, 0.0) + stake_eff, 2)
     singole_giocate.append(x)
-    registra_schedina(f"SINGOLA #{idx}", "CORE / GIOCA", [x], rows_op, is_combo=False, save_csv=True, stake_override=stake_eff)
+    badge = "SHADOW/FAIR 1T-2T" if x.get("usa_fair") else ("FRAZIONE / GIOCA" if x.get("is_frazione") else "CORE / GIOCA")
+    registra_schedina(f"SINGOLA #{idx}", badge, [x], rows_op, is_combo=False, save_csv=True, stake_override=stake_eff)
 
 if INCLUDI_DOPPIA_OPERATIVA and len(gioca_pool) >= 2 and budget_turno_residuo >= 0.50:
     _, stake_d = calcola_stake_combo(1.0, 2.0, is_combo=True)
     stake_d = min(stake_d, budget_turno_residuo)
-    registra_schedina(
-        "VALORE DOPPIA", "SATELLITE / GIOCA", gioca_pool[:2], rows_op,
-        is_combo=True, save_csv=True, match_exposure=match_exposure, stake_override=stake_d,
-    )
+    if stake_d >= 0.50:
+        budget_turno_residuo = round(budget_turno_residuo - stake_d, 2)
+        registra_schedina(
+            "VALORE DOPPIA", "SATELLITE / GIOCA", gioca_pool[:2], rows_op,
+            is_combo=True, save_csv=True, match_exposure=match_exposure, stake_override=stake_d,
+        )
+
+if INCLUDI_TRIPLA_OPERATIVA and len(gioca_pool) >= 3 and budget_turno_residuo >= 0.50:
+    _, stake_base = calcola_stake_combo(1.0, 2.0, is_combo=False)
+    stake_t = round(min(stake_base * TRIPLA_STAKE_FACTOR, budget_turno_residuo), 2)
+    if stake_t >= 0.50:
+        budget_turno_residuo = round(budget_turno_residuo - stake_t, 2)
+        registra_schedina(
+            "VALORE TRIPLA", "SATELLITE / GIOCA", gioca_pool[:3], rows_op,
+            is_combo=True, save_csv=True, match_exposure=match_exposure, stake_override=stake_t,
+        )
 
 if MOSTRA_MULTIPLA_TRACKING:
-    if len(gioca_pool) >= 3:
-        registra_schedina("TRACKING TRIPLA", "SOLO LOG", gioca_pool[:3], [], is_combo=True, save_csv=False)
     if len(gioca_pool) >= 4:
         best_4 = max(itertools.combinations(gioca_pool[:7], 4), key=lambda combo: sum(c["ev"] for c in combo))
         registra_schedina("TRACKING 4X", "SOLO LOG", list(best_4), [], is_combo=True, save_csv=False)
@@ -904,7 +961,7 @@ if match_rows:
 
 if frazioni_shadow_rows:
     salva_csv_atomico(
-        "shadow_frazioni_1t_2t.csv",
+        CSV_SHADOW_FRAZIONI,
         ["data_utc", "casa", "trasferta", "mercato", "prob_modello", "quota_fair", "quota_med", "ev", "edge_mkt", "modalita"],
         frazioni_shadow_rows,
     )
@@ -958,7 +1015,7 @@ if nuove_righe:
 tot_righe = len(existing_rows) + len(nuove_righe)
 print(
     f"\nSalvati: {CSV_OPERATIVO} ({len(rows_op)} righe), {CSV_MATCH} ({len(match_rows)} gare), "
-    f"shadow_frazioni_1t_2t.csv ({len(frazioni_shadow_rows)} righe), "
+    f"{CSV_SHADOW_FRAZIONI} ({len(frazioni_shadow_rows)} righe), "
     f"aggiornato {CSV_STORICO_CLV} (+{len(nuove_righe)} nuove singole, totale {tot_righe})."
 )
 
