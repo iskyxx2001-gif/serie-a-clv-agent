@@ -15,7 +15,7 @@ def valuta_candidato(df_chiuso: pd.DataFrame, min_edge_mkt: float = 0.08, max_qu
     )
     s = sub[mask].dropna(subset=["quota_med", "quota_chiusura_clv"])
     if len(s) < 30:
-        return None  # campione troppo piccolo per promuovere modifiche
+        return None
 
     clv = (s["quota_med"] / s["quota_chiusura_clv"] - 1.0).mean()
     pnl = pd.to_numeric(s["pnl_eur"], errors="coerce").fillna(0.0).sum()
@@ -32,12 +32,10 @@ def main() -> None:
     df_clv = pd.read_csv(CSV_STORICO_CLV)
     print(f"Righe totali in storico: {len(df_clv)}")
 
-    if "quota_piazzata" in df_clv.columns:
-        q_presa = pd.to_numeric(df_clv["quota_piazzata"], errors="coerce").fillna(
-            pd.to_numeric(df_clv.get("quota_med"), errors="coerce")
-        )
-    else:
-        q_presa = pd.to_numeric(df_clv.get("quota_med"), errors="coerce")
+    q_col = "quota_piazzata" if "quota_piazzata" in df_clv.columns else "quota_med"
+    q_presa = pd.to_numeric(df_clv.get(q_col), errors="coerce")
+    if q_col == "quota_piazzata":
+        q_presa = q_presa.fillna(pd.to_numeric(df_clv.get("quota_med"), errors="coerce"))
 
     q_chiusura = pd.to_numeric(df_clv.get("quota_chiusura_clv"), errors="coerce")
     stake = pd.to_numeric(df_clv.get("stake_eur"), errors="coerce")
