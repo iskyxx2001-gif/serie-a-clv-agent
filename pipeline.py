@@ -1,3 +1,7 @@
+import sys
+
+sys.dont_write_bytecode = True
+
 import csv
 import importlib
 import itertools
@@ -6,13 +10,12 @@ import os
 import re
 import statistics
 import subprocess
-import sys
 import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
 import requests
 
-print("1. Avvio pipeline Serie A (v3.1 - Multi-Signal, De-Vig Totals, Risk Control & CLV)...")
+print("1. Avvio pipeline Serie A (v3.2 - Multi-Signal, De-Vig Totals, Risk Control & CLV)...")
 
 try:
     from google.colab import userdata
@@ -543,7 +546,7 @@ def esegui_riconciliazione_e_tuning(storico_path: str, matches_raw: list):
                 if isinstance(res, int):
                     aggiornate = res
             else:
-                subprocess.run([sys.executable, "riconcilia_clv.py"], check=False)
+                subprocess.run([sys.executable, "-B", "riconcilia_clv.py"], check=False)
         except Exception as e:
             print(f"[!] Riconciliazione esterna non eseguita: {e}")
 
@@ -602,7 +605,7 @@ def esegui_riconciliazione_e_tuning(storico_path: str, matches_raw: list):
         print(f"Shadow tuning: campione < {MIN_CAMPIONE_TUNING} giocate chiuse con CLV, nessuna modifica candidata.")
     elif os.path.exists("tune_agent.py"):
         try:
-            subprocess.run([sys.executable, "tune_agent.py"], check=False)
+            subprocess.run([sys.executable, "-B", "tune_agent.py"], check=False)
         except Exception as e:
             print(f"[!] tune_agent.py errore: {e}")
 
@@ -782,7 +785,7 @@ if match_rows:
         w.writeheader()
         w.writerows(match_rows)
 
-# --- APPEND STORICO CLV (SINGOLE GIOCA, DEDUPLICATO) ---
+# --- APPEND STORICO CLV (1 MATCH = 1 RIGA, DEDUPLICATO) ---
 run_ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
 clv_fields = [
     "run_utc", "data_match", "match", "mercato", "prob_modello",
@@ -805,7 +808,6 @@ if file_exists:
             k = (
                 _day_key(row.get("data_match")),
                 (row.get("match") or "").strip(),
-                (row.get("mercato") or "").strip(),
             )
             existing_keys.add(k)
 
@@ -814,7 +816,7 @@ for x in gioca_pool:
     data_match = x["m"]["d"]
     match_name = f"{x['m']['c']} vs {x['m']['t']}".strip()
     mercato_name = (x["mkt"] or "").strip()
-    chiave = (_day_key(data_match), match_name, mercato_name)
+    chiave = (_day_key(data_match), match_name)
     if chiave in existing_keys:
         continue
     existing_keys.add(chiave)
