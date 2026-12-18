@@ -48,7 +48,7 @@ MIN_EDGE_MKT_H2H = 0.08
 MIN_EDGE_MKT_TOTALS = 0.11        # filtro più severo su Over/Under 2.5
 RICHIEDI_EDGE_MKT_SEMPRE = True
 MAX_QUOTA_GIOCA = 4.20
-MAX_EDGE_MKT_ACCETTABILE = 0.12   # era 0.15: blocca più falsi edge
+MAX_EDGE_MKT_ACCETTABILE = 0.16   # era 0.15: blocca più falsi edge
 MAX_SPREAD_RATIO = 1.22           # blocca mercati con dispersione estrema max/ref
 USARE_MEDIANA_QUOTE = True
 
