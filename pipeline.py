@@ -1236,10 +1236,3 @@ print(
 )
 
 esegui_riconciliazione_e_tuning(CSV_STORICO_CLV, matches_raw)
-```[cite: 9]
-
-### Verifica rapida prima di pushare su GitHub
-* Rinomina il file in `pipeline.py` (o aggiorna il comando nello step del workflow) e controlla che lo step di commit includa anche `diagnosi_squadre_serie_a.csv`[cite: 9].
-* Verifica in esecuzione che compaia `1. Avvio pipeline Serie A (v4.2 ...)` e che vengano generati i quattro CSV previsti (`report_schedine_dettagliato.csv`, `report_match_completo.csv`, `shadow_frazioni_1t_2t.csv`, `diagnosi_squadre_serie_a.csv`)[cite: 9].
-
-<FollowUp label="Since you're running Pepitos v4.2 on GitHub Actions, I can compile a pre-match team-diagnosis recap every Friday at 5:00 PM to help you keep up. Would you like me to schedule that?" query="Yes, schedule a pre-match team-diagnosis recap every Friday at 5:00 PM."/>
