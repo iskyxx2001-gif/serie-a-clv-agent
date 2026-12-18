@@ -15,7 +15,7 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 import requests
 
-print("1. Avvio pipeline Serie A (v3.8 - Sharp Fair, 1T/2T Shadow, Doppie/Triple & Atomic CSV)...")
+print("1. Avvio pipeline Serie A (v3.9 - Sharp Fair, 1T/2T Shadow, Doppie/Triple & Atomic CSV)...")
 
 try:
     from google.colab import userdata
@@ -266,16 +266,26 @@ def weighted_price(pairs):
 def fetch_odds(api_key):
     if not api_key:
         return {}, set(), set()
+    markets_param = "h2h,totals,h2h_h1,totals_h1" if ABILITA_MERCATI_FRAZIONI else "h2h,totals"
     try:
         evs = req_api(
             f"https://api.the-odds-api.com/v4/sports/{SPORT_KEY_ODDS}/odds",
             headers={},
-            params={"apiKey": api_key, "regions": "eu", "markets": "h2h,totals", "oddsFormat": "decimal"},
+            params={"apiKey": api_key, "regions": "eu", "markets": markets_param, "oddsFormat": "decimal"},
             tag="OddsAPI",
         )
     except Exception as e:
-        print("[!] OddsAPI errore:", e)
-        return {}, set(), set()
+        print("[!] OddsAPI mercati estesi non disponibili, riprovo con h2h,totals:", e)
+        try:
+            evs = req_api(
+                f"https://api.the-odds-api.com/v4/sports/{SPORT_KEY_ODDS}/odds",
+                headers={},
+                params={"apiKey": api_key, "regions": "eu", "markets": "h2h,totals", "oddsFormat": "decimal"},
+                tag="OddsAPI",
+            )
+        except Exception as e2:
+            print("[!] OddsAPI errore:", e2)
+            return {}, set(), set()
 
     raccolta = {}
     raw_pairs = set()
@@ -642,8 +652,8 @@ def esegui_riconciliazione_e_tuning(storico_path: str, matches_raw: list):
                 res = mod.riconcilia(storico_path, matches_raw)
                 if isinstance(res, int):
                     aggiornate = res
-            else:
-                subprocess.run([sys.executable, "-B", "riconcilia_clv.py"], check=False)
+            elif hasattr(mod, "main"):
+                mod.main()
         except Exception as e:
             print(f"[!] Riconciliazione esterna non eseguita: {e}")
 
@@ -750,9 +760,11 @@ prossime = [
     if m["utc"] and (now - timedelta(hours=2) <= datetime.fromisoformat(m["utc"].replace("Z", "+00:00")) <= lim)
 ] or fut[:10]
 
+frazioni_mkt_api = sorted(k for k in mercati_visti if k and ("h1" in k or "1t" in k or "2t" in k))
 print(
     f"Finestra: {len(prossime)} gare | Storico: {len(hist)} gare | "
-    f"Media eff. gol/squadra: {avg_goal:.2f} | Split 1T/2T: {ratio_1t*100:.1f}%/{ratio_2t*100:.1f}%"
+    f"Media eff. gol/squadra: {avg_goal:.2f} | Split 1T/2T: {ratio_1t*100:.1f}%/{ratio_2t*100:.1f}% | "
+    f"Mercati frazioni API: {frazioni_mkt_api or 'nessuno'}"
 )
 
 # --- ANALISI MATCH ---
