@@ -15,7 +15,7 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 import requests
 
-print("1. Avvio pipeline Serie A (v3.3 - Sharp Fair, Market Thresholds, Spread Guard & CLV)...")
+print("1. Avvio pipeline Serie A (v3.4 - Sharp Fair, 1T/2T Shadow, Atomic CSV & CLV)...")
 
 try:
     from google.colab import userdata
@@ -45,12 +45,20 @@ GIORNI_AVANTI = 7
 
 MARGINE_MINIMO = 0.08
 MIN_EDGE_MKT_H2H = 0.08
-MIN_EDGE_MKT_TOTALS = 0.11        # filtro più severo su Over/Under 2.5
+MIN_EDGE_MKT_TOTALS = 0.11
+MIN_EDGE_MKT_FRAZIONI = 0.13
 RICHIEDI_EDGE_MKT_SEMPRE = True
 MAX_QUOTA_GIOCA = 4.20
-MAX_EDGE_MKT_ACCETTABILE = 0.16   # era 0.15: blocca più falsi edge
-MAX_SPREAD_RATIO = 1.22           # blocca mercati con dispersione estrema max/ref
+MAX_EDGE_MKT_ACCETTABILE = 0.16
+MAX_SPREAD_RATIO = 1.22
 USARE_MEDIANA_QUOTE = True
+
+# --- MERCATI 1T / 2T (PEPITOS) ---
+ABILITA_MERCATI_FRAZIONI = True
+FRAZIONI_IN_SHADOW = True          # True = logga e valuta senza entrare in GIOCA core
+LINEE_FRAZIONI = (0.5, 1.5, 2.5)
+QUOTA_1T_DEFAULT = 0.44            # quota media gol/xG nel 1° tempo se manca HT reale
+QUOTA_2T_DEFAULT = 0.56            # quota media gol/xG nel 2° tempo se manca HT reale
 
 SHARP_BOOK_WEIGHTS = {
     "pinnacle": 3.0,
@@ -69,9 +77,9 @@ DOPPIA_STAKE_FACTOR = 0.50
 KELLY_FRACTION = 0.10
 CAP_STAKE_PCT = 0.025
 MAX_ESPOSIZIONE_MATCH_PCT = 0.025
-MAX_ESPOSIZIONE_TURNO_PCT = 0.10  # tetto totale sul turno (10% del bankroll)
+MAX_ESPOSIZIONE_TURNO_PCT = 0.10
 
-INCLUDI_DOPPIA_OPERATIVA = False  # disattivata di default per evitare correlazione con le singole
+INCLUDI_DOPPIA_OPERATIVA = False
 MOSTRA_MULTIPLA_TRACKING = True
 
 MAX_GOL_POISSON = 6
@@ -164,6 +172,18 @@ def req_api(url, headers=None, params=None, tag="API"):
     raise RuntimeError(f"Limite richieste raggiunto su {tag}.")
 
 
+def salva_csv_atomico(path: str, fieldnames: list, rows: list):
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp_path = f"{path}.tmp"
+    with open(tmp_path, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+    os.replace(tmp_path, path)
+
+
 def carica_xg_csv(path: str) -> dict:
     xg_map = {}
     if not os.path.exists(path) or os.path.getsize(path) == 0:
@@ -178,7 +198,14 @@ def carica_xg_csv(path: str) -> dict:
                 xg_t = float(row["xg_t"])
             except (KeyError, TypeError, ValueError):
                 continue
-            xg_map[(day, c, t)] = (xg_c, xg_t)
+            xg_1t_c = xg_1t_t = None
+            try:
+                if row.get("xg_1t_c") not in (None, "") and row.get("xg_1t_t") not in (None, ""):
+                    xg_1t_c = float(row["xg_1t_c"])
+                    xg_1t_t = float(row["xg_1t_t"])
+            except ValueError:
+                xg_1t_c = xg_1t_t = None
+            xg_map[(day, c, t)] = (xg_c, xg_t, xg_1t_c, xg_1t_t)
     print(f"[xG] Caricate {len(xg_map)} gare da {path}.")
     return xg_map
 
@@ -257,8 +284,6 @@ def fetch_odds(api_key):
             for mkt in bm.get("markets", []):
                 k = mkt.get("key")
                 mercati_visti.add(k)
-                if k not in ("h2h", "totals"):
-                    continue
                 for o in mkt.get("outcomes", []):
                     p = o.get("price")
                     if not isinstance(p, (int, float)) or p <= 1.0:
@@ -270,6 +295,10 @@ def fetch_odds(api_key):
                         lbl = "1 (Casa)" if n == c else ("2 (Trasferta)" if n == t else "X (Pareggio)")
                     elif k == "totals" and o.get("point") == 2.5 and o.get("name") in ("Over", "Under"):
                         lbl = f"{o['name']} 2.5"
+                    elif k in ("h2h_h1", "totals_h1") and o.get("name") in ("Over", "Under"):
+                        pt = o.get("point")
+                        if pt in LINEE_FRAZIONI:
+                            lbl = f"{o['name']} {pt} 1T"
                     if lbl:
                         bucket.setdefault(lbl, []).append((price, bm_title))
 
@@ -287,6 +316,24 @@ def league_avg_goals(hist):
         return 1.30
     tot = sum(p["gc_eff"] + p["gf_eff"] for p in hist)
     return max(0.8, min(2.0, tot / (2.0 * len(hist))))
+
+
+def compute_split_ratios(hist):
+    """Stima la quota media di gol/xG in 1°T e 2°T rispetto al totale."""
+    ratios_1t = []
+    for p in hist:
+        tot_eff = p["gc_eff"] + p["gf_eff"]
+        if tot_eff <= 0:
+            continue
+        if p.get("xg_1t_c") is not None and p.get("xg_1t_t") is not None:
+            r = (p["xg_1t_c"] + p["xg_1t_t"]) / tot_eff
+            ratios_1t.append(max(0.25, min(0.65, r)))
+        elif p.get("ht_c") is not None and p.get("ht_t") is not None and (p["gc"] + p["gf"]) > 0:
+            r = (p["ht_c"] + p["ht_t"]) / (p["gc"] + p["gf"])
+            ratios_1t.append(max(0.25, min(0.65, r)))
+    r_1t = statistics.mean(ratios_1t) if ratios_1t else QUOTA_1T_DEFAULT
+    r_1t = max(0.30, min(0.60, r_1t))
+    return r_1t, 1.0 - r_1t
 
 
 def compute_sos_ratings(hist, avg_goal):
@@ -381,6 +428,11 @@ def pois(k, lam):
     return (math.exp(-lam) * (lam ** k)) / math.factorial(k)
 
 
+def poisson_under_prob(lam_total: float, line: float) -> float:
+    max_k = int(math.floor(line))
+    return sum(pois(k, lam_total) for k in range(max_k + 1))
+
+
 def dixon_coles_tau(gc, gf, lam_c, lam_t, rho):
     if gc == 0 and gf == 0:
         return max(0.0, 1.0 - lam_c * lam_t * rho)
@@ -393,7 +445,7 @@ def dixon_coles_tau(gc, gf, lam_c, lam_t, rho):
     return 1.0
 
 
-def stima_match(c, t, match_utc, hist, avg_goal, sos_att, sos_def, penalita_map):
+def stima_match(c, t, match_utc, hist, avg_goal, sos_att, sos_def, penalita_map, ratio_1t, ratio_2t):
     mdt = parse_dt(match_utc)
     fc, sc, _ = form_split_weighted(c, hist, avg_goal, sos_att, sos_def, mdt, is_home=True)
     ft, st, _ = form_split_weighted(t, hist, avg_goal, sos_att, sos_def, mdt, is_home=False)
@@ -436,11 +488,38 @@ def stima_match(c, t, match_utc, hist, avg_goal, sos_att, sos_def, penalita_map)
         "Goal (BTTS)": pb / tot,
         "No Goal": 1.0 - (pb / tot),
     }
-    best_mkt, best_prob = max(probs.items(), key=lambda x: x[1])
+
+    if ABILITA_MERCATI_FRAZIONI:
+        lam_1t_tot = (lam_c + lam_t) * ratio_1t
+        lam_2t_tot = (lam_c + lam_t) * ratio_2t
+        for line in LINEE_FRAZIONI:
+            u1 = poisson_under_prob(lam_1t_tot, line)
+            probs[f"Under {line} 1T"] = u1
+            probs[f"Over {line} 1T"] = 1.0 - u1
+
+            u2 = poisson_under_prob(lam_2t_tot, line)
+            probs[f"Under {line} 2T"] = u2
+            probs[f"Over {line} 2T"] = 1.0 - u2
+
+    core_keys = ("1 (Casa)", "X (Pareggio)", "2 (Trasferta)", "Over 2.5", "Under 2.5", "Goal (BTTS)", "No Goal")
+    best_mkt, best_prob = max(((k, probs[k]) for k in core_keys), key=lambda x: x[1])
+
+    frazioni_best = []
+    if ABILITA_MERCATI_FRAZIONI:
+        for periodo in ("1T", "2T"):
+            cand = [
+                (k, probs[k])
+                for k in probs
+                if k.endswith(f" {periodo}") and ("0.5" in k or "1.5" in k)
+            ]
+            if cand:
+                frazioni_best.append(max(cand, key=lambda x: x[1]))
+
     return {
         "probs": probs,
         "best_mkt": best_mkt,
         "best_prob": best_prob,
+        "frazioni_best": frazioni_best,
         "lam_c": lam_c,
         "lam_t": lam_t,
         "rest_c": rest_c,
@@ -450,9 +529,14 @@ def stima_match(c, t, match_utc, hist, avg_goal, sos_att, sos_def, penalita_map)
 
 def fair_probs_market(mq):
     fair = {}
-    for keys in (("1 (Casa)", "X (Pareggio)", "2 (Trasferta)"), ("Over 2.5", "Under 2.5")):
+    groups = [
+        ("1 (Casa)", "X (Pareggio)", "2 (Trasferta)"),
+        ("Over 2.5", "Under 2.5"),
+    ]
+    for line in LINEE_FRAZIONI:
+        groups.append((f"Over {line} 1T", f"Under {line} 1T"))
+    for keys in groups:
         if all(k in mq for k in keys):
-            # usa sharp_ref (indice 4) per il benchmark fair del mercato
             inv = {k: 1.0 / mq[k][4] for k in keys}
             s = sum(inv.values())
             for k, v in inv.items():
@@ -461,7 +545,10 @@ def fair_probs_market(mq):
 
 
 def min_edge_for_market(mkt: str) -> float:
-    if "2.5" in (mkt or ""):
+    m = mkt or ""
+    if m.endswith(" 1T") or m.endswith(" 2T"):
+        return MIN_EDGE_MKT_FRAZIONI
+    if "2.5" in m:
         return MIN_EDGE_MKT_TOTALS
     return MIN_EDGE_MKT_H2H
 
@@ -621,18 +708,32 @@ for m in matches_raw:
     c, t, utc = norm(m["homeTeam"]["name"]), norm(m["awayTeam"]["name"]), m.get("utcDate", "")
     st = m.get("status")
     if st == "FINISHED":
-        ft = m.get("score", {}).get("fullTime", {})
+        score = m.get("score", {})
+        ft = score.get("fullTime", {})
+        ht = score.get("halfTime", {})
         if ft.get("home") is not None and ft.get("away") is not None:
             gc, gf = float(ft["home"]), float(ft["away"])
-            xg_pair = xg_map.get((utc[:10], c, t))
-            gc_eff, gf_eff = xg_pair if xg_pair else (gc, gf)
-            hist.append({"d": utc, "c": c, "t": t, "gc": gc, "gf": gf, "gc_eff": gc_eff, "gf_eff": gf_eff})
+            xg_entry = xg_map.get((utc[:10], c, t))
+            if xg_entry:
+                xg_c, xg_t, xg_1t_c, xg_1t_t = xg_entry
+                gc_eff, gf_eff = xg_c, xg_t
+            else:
+                xg_1t_c = xg_1t_t = None
+                gc_eff, gf_eff = gc, gf
+            hist.append({
+                "d": utc, "c": c, "t": t, "gc": gc, "gf": gf,
+                "ht_c": float(ht["home"]) if ht.get("home") is not None else None,
+                "ht_t": float(ht["away"]) if ht.get("away") is not None else None,
+                "xg_1t_c": xg_1t_c, "xg_1t_t": xg_1t_t,
+                "gc_eff": gc_eff, "gf_eff": gf_eff,
+            })
     elif st in ("SCHEDULED", "TIMED", "POSTPONED"):
         fut.append({"d": utc[:16].replace("T", " "), "utc": utc, "c": c, "t": t})
 
 hist.sort(key=lambda x: x["d"])
 fut.sort(key=lambda x: x["utc"])
 avg_goal = league_avg_goals(hist)
+ratio_1t, ratio_2t = compute_split_ratios(hist)
 sos_att, sos_def = compute_sos_ratings(hist, avg_goal)
 
 lim = now + timedelta(days=GIORNI_AVANTI)
@@ -641,17 +742,37 @@ prossime = [
     if m["utc"] and (now - timedelta(hours=2) <= datetime.fromisoformat(m["utc"].replace("Z", "+00:00")) <= lim)
 ] or fut[:10]
 
-print(f"Finestra: {len(prossime)} gare | Storico: {len(hist)} gare | Media eff. gol/squadra: {avg_goal:.2f}")
+print(
+    f"Finestra: {len(prossime)} gare | Storico: {len(hist)} gare | "
+    f"Media eff. gol/squadra: {avg_goal:.2f} | Split 1T/2T: {ratio_1t*100:.1f}%/{ratio_2t*100:.1f}%"
+)
 
 # --- ANALISI MATCH ---
 analisi = []
+frazioni_shadow_rows = []
 match_rows = []
 
 for m in prossime:
-    st_res = stima_match(m["c"], m["t"], m["utc"], hist, avg_goal, sos_att, sos_def, penalita_map)
+    st_res = stima_match(m["c"], m["t"], m["utc"], hist, avg_goal, sos_att, sos_def, penalita_map, ratio_1t, ratio_2t)
     probs = st_res["probs"]
     mq = quotes.get((m["c"], m["t"]), {})
     fair_mkt = fair_probs_market(mq)
+
+    # Registra le migliori opzioni 1T / 2T in shadow (anche senza quota API)
+    for f_mkt, f_prob in st_res["frazioni_best"]:
+        q_f = mq.get(f_mkt)
+        qr_f = q_f[0] if q_f else None
+        ev_f = (f_prob * qr_f - 1.0) if qr_f else None
+        edge_f = (f_prob - fair_mkt[f_mkt]) if f_mkt in fair_mkt else None
+        frazioni_shadow_rows.append({
+            "data_utc": m["d"], "casa": m["c"], "trasferta": m["t"],
+            "mercato": f_mkt, "prob_modello": round(f_prob, 4),
+            "quota_fair": round(1.0 / max(f_prob, 1e-6), 2),
+            "quota_med": round(qr_f, 2) if qr_f else "",
+            "ev": round(ev_f, 4) if ev_f is not None else "",
+            "edge_mkt": round(edge_f, 4) if edge_f is not None else "",
+            "modalita": "SHADOW" if FRAZIONI_IN_SHADOW else "ATTIVO",
+        })
 
     best_mkt = st_res["best_mkt"]
     best_prob = probs[best_mkt]
@@ -659,7 +780,8 @@ for m in prossime:
 
     scelto_mkt, scelto_prob, q_tuple = best_mkt, best_prob, q_info
     if q_tuple is None:
-        quotati_qui = [(k, probs[k], mq[k]) for k in mq if k in probs]
+        core_keys = ("1 (Casa)", "X (Pareggio)", "2 (Trasferta)", "Over 2.5", "Under 2.5", "Goal (BTTS)", "No Goal")
+        quotati_qui = [(k, probs[k], mq[k]) for k in mq if k in core_keys]
         if quotati_qui:
             scelto_mkt, scelto_prob, q_tuple = max(quotati_qui, key=lambda item: item[1] * item[2][0])
 
@@ -687,6 +809,9 @@ for m in prossime:
         else ("GIOCA" if gioca else ("NO_EDGE_MKT" if (not ok_edge_mkt and ev >= MARGINE_MINIMO) else "SALTA"))
     )
 
+    f_1t = next((f"{k} ({p*100:.1f}%)" for k, p in st_res["frazioni_best"] if k.endswith(" 1T")), "")
+    f_2t = next((f"{k} ({p*100:.1f}%)" for k, p in st_res["frazioni_best"] if k.endswith(" 2T")), "")
+
     analisi.append({
         "m": m, "mkt": scelto_mkt, "prob": scelto_prob, "qr": qr, "book": book,
         "q_max": q_max, "book_max": book_max, "sharp_ref": sharp_ref,
@@ -705,6 +830,7 @@ for m in prossime:
         "xg_casa": round(st_res["lam_c"], 2), "xg_trasf": round(st_res["lam_t"], 2),
         "riposo_c": st_res["rest_c"] if st_res["rest_c"] is not None else "",
         "riposo_t": st_res["rest_t"] if st_res["rest_t"] is not None else "",
+        "shadow_1t": f_1t, "shadow_2t": f_2t,
         "verdetto": verdetto,
     })
 
@@ -716,6 +842,12 @@ for r in sorted(analisi, key=lambda x: x["ev"], reverse=True):
         f"Model {r['prob']*100:4.1f}% | Min>={r['qm']:.2f} | Med {r['qr']:.2f} (Max {r['q_max']:.2f}) | "
         f"EV {r['ev']*100:+6.1f}% | EdgeMkt {edge_s} | {r['verdetto']}"
     )
+
+if frazioni_shadow_rows:
+    print("\n=== SHADOW 1T / 2T (STIME PROBABILISTICHE) ===")
+    for fr in frazioni_shadow_rows:
+        q_txt = f"Med {fr['quota_med']:.2f}" if fr["quota_med"] != "" else "no quota"
+        print(f"- {fr['data_utc']} | {fr['casa']} vs {fr['trasferta']} | {fr['mercato']:<14} | Model {fr['prob_modello']*100:.1f}% | Fair @{fr['quota_fair']:.2f} | {q_txt}")
 
 # --- OPERATIVO: SINGOLE + TETTO TURNO + DOPPIA OPZIONALE ---
 rows_op = []
@@ -750,30 +882,34 @@ if MOSTRA_MULTIPLA_TRACKING:
         best_4 = max(itertools.combinations(gioca_pool[:7], 4), key=lambda combo: sum(c["ev"] for c in combo))
         registra_schedina("TRACKING 4X", "SOLO LOG", list(best_4), [], is_combo=True, save_csv=False)
 
-# --- EXPORT CSV ---
+# --- EXPORT CSV ATOMICO ---
 if rows_op:
-    with open(CSV_OPERATIVO, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(
-            f,
-            fieldnames=["tipo", "badge", "n_eventi", "eventi", "prob_stimata", "quota_tot", "ev", "stake_pct", "stake_eur", "potenziale_eur"],
-        )
-        w.writeheader()
-        w.writerows(rows_op)
+    salva_csv_atomico(
+        CSV_OPERATIVO,
+        ["tipo", "badge", "n_eventi", "eventi", "prob_stimata", "quota_tot", "ev", "stake_pct", "stake_eur", "potenziale_eur"],
+        rows_op,
+    )
 
 if match_rows:
-    with open(CSV_MATCH, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(
-            f,
-            fieldnames=[
-                "data_utc", "casa", "trasferta", "mercato", "prob_modello",
-                "quota_min", "quota_med", "book_med", "quota_max", "book_max",
-                "sharp_ref", "ev", "edge_mkt", "xg_casa", "xg_trasf", "riposo_c", "riposo_t", "verdetto",
-            ],
-        )
-        w.writeheader()
-        w.writerows(match_rows)
+    salva_csv_atomico(
+        CSV_MATCH,
+        [
+            "data_utc", "casa", "trasferta", "mercato", "prob_modello",
+            "quota_min", "quota_med", "book_med", "quota_max", "book_max",
+            "sharp_ref", "ev", "edge_mkt", "xg_casa", "xg_trasf", "riposo_c", "riposo_t",
+            "shadow_1t", "shadow_2t", "verdetto",
+        ],
+        match_rows,
+    )
 
-# --- APPEND STORICO CLV (1 MATCH = 1 RIGA, DEDUPLICATO) ---
+if frazioni_shadow_rows:
+    salva_csv_atomico(
+        "shadow_frazioni_1t_2t.csv",
+        ["data_utc", "casa", "trasferta", "mercato", "prob_modello", "quota_fair", "quota_med", "ev", "edge_mkt", "modalita"],
+        frazioni_shadow_rows,
+    )
+
+# --- APPEND STORICO CLV (CHIAVE DATA + MATCH + MERCATO, DEDUPLICATO) ---
 run_ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
 clv_fields = [
     "run_utc", "data_match", "match", "mercato", "prob_modello",
@@ -792,35 +928,37 @@ if file_exists:
     with open(CSV_STORICO_CLV, "r", newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f):
             existing_rows.append(row)
-            existing_keys.add((_day_key(row.get("data_match")), (row.get("match") or "").strip()))
+            existing_keys.add((
+                _day_key(row.get("data_match")),
+                (row.get("match") or "").strip(),
+                (row.get("mercato") or "").strip(),
+            ))
 
 nuove_righe = []
 for x in singole_giocate:
     data_match = x["m"]["d"]
     match_name = f"{x['m']['c']} vs {x['m']['t']}".strip()
-    chiave = (_day_key(data_match), match_name)
+    mkt_name = (x["mkt"] or "").strip()
+    chiave = (_day_key(data_match), match_name, mkt_name)
     if chiave in existing_keys:
         continue
     existing_keys.add(chiave)
     _, stake_s = calcola_stake_combo(x["prob"], x["qr"], is_combo=False)
     nuove_righe.append({
         "run_utc": run_ts, "data_match": data_match, "match": match_name,
-        "mercato": (x["mkt"] or "").strip(), "prob_modello": round(x["prob"], 4),
+        "mercato": mkt_name, "prob_modello": round(x["prob"], 4),
         "quota_med": round(x["qr"], 2), "quota_max_vista": round(x["q_max"], 2),
         "ev": round(x["ev"], 4), "edge_mkt": round(x["edge_mkt"], 4) if x["edge_mkt"] is not None else "",
         "stake_eur": stake_s, "quota_chiusura_clv": "", "esito_W_L_V": "", "pnl_eur": "",
     })
 
 if nuove_righe:
-    with open(CSV_STORICO_CLV, "a", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=clv_fields)
-        if not file_exists:
-            w.writeheader()
-        w.writerows(nuove_righe)
+    salva_csv_atomico(CSV_STORICO_CLV, clv_fields, existing_rows + nuove_righe)
 
 tot_righe = len(existing_rows) + len(nuove_righe)
 print(
     f"\nSalvati: {CSV_OPERATIVO} ({len(rows_op)} righe), {CSV_MATCH} ({len(match_rows)} gare), "
+    f"shadow_frazioni_1t_2t.csv ({len(frazioni_shadow_rows)} righe), "
     f"aggiornato {CSV_STORICO_CLV} (+{len(nuove_righe)} nuove singole, totale {tot_righe})."
 )
 
