@@ -15,7 +15,7 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 import requests
 
-print("1. Avvio pipeline Serie A (v4.0 - Sharp Fair, 1T/2T Shadow, Doppie/Triple & Atomic CSV)...")
+print("1. Avvio pipeline Serie A (v4.2 - Sharp Fair, 1T/2T Shadow, Doppie/Triple & Atomic CSV)...")
 
 try:
     from google.colab import userdata
@@ -89,13 +89,22 @@ INCLUDI_DOPPIA_OPERATIVA = True
 INCLUDI_TRIPLA_OPERATIVA = True
 MOSTRA_MULTIPLA_TRACKING = True
 
-MAX_GOL_POISSON = 6
+MAX_GOL_POISSON = 8
+ABILITA_H2H_35 = True
+H2H_MAX_GARE = 6
+H2H_HALF_LIFE_GIORNI = 365.0
+H2H_SHRINK_K = 4.0
+H2H_BLEND_MODEL_WEIGHT = 0.55
 CSV_OPERATIVO = "report_schedine_dettagliato.csv"
 CSV_MATCH = "report_match_completo.csv"
 CSV_STORICO_CLV = "storico_giocate_clv.csv"
 CSV_SHADOW_FRAZIONI = "shadow_frazioni_1t_2t.csv"
 CSV_XG_STORICO = "xg_storico_serie_a.csv"
 CSV_ASSENZE = "assenze_serie_a.csv"
+CSV_DIAGNOSI_SQUADRE = "diagnosi_squadre_serie_a.csv"
+TREND_FINESTRA_GARE = 5
+SERIE_NEGATIVA_SOGLIA = 3
+CALO_GOL_SOGLIA = 0.65
 MIN_CAMPIONE_TUNING = 30
 
 PENALITA_SQUADRE = {}
@@ -234,6 +243,91 @@ def carica_assenze_csv(path: str) -> dict:
     return pen
 
 
+def carica_dettaglio_assenze_csv(path: str) -> dict:
+    """Legge eventuali note/infortuni/assenze opzionali da assenze_serie_a.csv."""
+    info = {}
+    if not os.path.exists(path) or os.path.getsize(path) == 0:
+        return info
+    with open(path, "r", newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            sq = norm(row.get("squadra", ""))
+            if not sq:
+                continue
+            note = (row.get("infortuni") or row.get("note") or row.get("assenze") or "").strip()
+            try:
+                pen = float(row.get("penalita"))
+            except (TypeError, ValueError):
+                pen = 1.0
+            info[sq] = {"penalita": pen, "note": note}
+    return info
+
+
+def analizza_andamento_e_problemi(sq: str, hist: list, avg_goal: float, penalita_map: dict, assenze_info: dict):
+    """Analizza forma recente (W/D/L, gol fatti/subiti), cali offensivi/difensivi,
+    infortuni/penalità rilevate e segnala criticità operative."""
+    rec = [p for p in hist if p["c"] == sq or p["t"] == sq][-TREND_FINESTRA_GARE:]
+    n = len(rec)
+    seq = []
+    gf_list, ga_list = [], []
+    for p in rec:
+        if p["c"] == sq:
+            gf, ga = p["gc"], p["gf"]
+        else:
+            gf, ga = p["gf"], p["gc"]
+        gf_list.append(gf)
+        ga_list.append(ga)
+        seq.append("W" if gf > ga else ("D" if gf == ga else "L"))
+
+    loss_streak = 0
+    for res in reversed(seq):
+        if res == "L":
+            loss_streak += 1
+        else:
+            break
+
+    winless_streak = 0
+    for res in reversed(seq):
+        if res in ("L", "D"):
+            winless_streak += 1
+        else:
+            break
+
+    media_gf = (sum(gf_list) / n) if n else avg_goal
+    media_ga = (sum(ga_list) / n) if n else avg_goal
+
+    pen = penalita_map.get(sq, 1.0)
+    note_ass = (assenze_info.get(sq) or {}).get("note", "")
+
+    problemi = []
+    if loss_streak >= SERIE_NEGATIVA_SOGLIA:
+        problemi.append(f"serie_ko_{loss_streak}")
+    elif winless_streak >= SERIE_NEGATIVA_SOGLIA:
+        problemi.append(f"senza_vittorie_{winless_streak}")
+    if n >= 3 and media_gf <= avg_goal * CALO_GOL_SOGLIA:
+        problemi.append("calo_attacco")
+    if n >= 3 and media_ga >= avg_goal * (2.0 - CALO_GOL_SOGLIA):
+        problemi.append("difesa_fragile")
+    if pen < 0.96 or note_ass:
+        problemi.append("infortuni_rilevati")
+
+    fattore_problemi = 1.0
+    if "infortuni_rilevati" in problemi and pen < 0.96:
+        fattore_problemi *= 0.97
+    if "serie_ko_3" in problemi or loss_streak >= 3:
+        fattore_problemi *= 0.96
+
+    return {
+        "squadra": sq,
+        "forma": "".join(seq) if seq else "n/d",
+        "media_gf": round(media_gf, 2),
+        "media_ga": round(media_ga, 2),
+        "penalita": round(pen, 3),
+        "note_infortuni": note_ass or ("nessuna nota CSV" if pen == 1.0 else f"penalità {pen:.2f}"),
+        "problemi": ", ".join(problemi) if problemi else "nessuno",
+        "fattore_problemi": round(fattore_problemi, 3),
+    }
+
+
 def book_weight(title: str) -> float:
     low = (title or "").lower()
     for key, w in SHARP_BOOK_WEIGHTS.items():
@@ -318,8 +412,8 @@ def fetch_odds(api_key):
                     lbl = None
                     if k == "h2h":
                         lbl = "1 (Casa)" if n == c else ("2 (Trasferta)" if n == t else "X (Pareggio)")
-                    elif k == "totals" and o.get("point") == 2.5 and o.get("name") in ("Over", "Under"):
-                        lbl = f"{o['name']} 2.5"
+                    elif k == "totals" and o.get("point") in (2.5, 3.5) and o.get("name") in ("Over", "Under"):
+                        lbl = f"{o['name']} {o['point']}"
                     elif k in ("h2h_h1", "totals_h1") and o.get("name") in ("Over", "Under"):
                         pt = o.get("point")
                         if pt in LINEE_FRAZIONI:
@@ -458,6 +552,51 @@ def poisson_under_prob(lam_total: float, line: float) -> float:
     return sum(pois(k, lam_total) for k in range(max_k + 1))
 
 
+def stima_h2h_over_35(c: str, t: str, match_utc: str, hist: list, model_over_35: float):
+    """Calcola la probabilità Over/Under 3.5 dagli scontri diretti storici (indipendente da casa/trasferta),
+    con decadimento temporale e shrinkage bayesiana verso la stima del modello."""
+    mdt = parse_dt(match_utc) or datetime.now(timezone.utc)
+    scontri = [
+        p for p in hist
+        if {p["c"], p["t"]} == {c, t} and (parse_dt(p["d"]) or mdt) < mdt
+    ]
+    scontri = scontri[-H2H_MAX_GARE:]
+    n = len(scontri)
+    if n == 0:
+        return {
+            "n_h2h": 0,
+            "media_gol_h2h": None,
+            "over_35_h2h": None,
+            "over_35_blend": model_over_35,
+            "under_35_blend": 1.0 - model_over_35,
+        }
+
+    w_sum = over_sum = gol_sum = 0.0
+    for p in scontri:
+        dt = parse_dt(p["d"]) or mdt
+        days = max(0.0, (mdt - dt).total_seconds() / 86400.0)
+        w = math.exp(-math.log(2.0) * days / H2H_HALF_LIFE_GIORNI)
+        tot_gol = p["gc"] + p["gf"]
+        is_over = 1.0 if tot_gol >= 4.0 else 0.0
+        w_sum += w
+        over_sum += w * is_over
+        gol_sum += w * tot_gol
+
+    raw_over = over_sum / w_sum if w_sum > 0 else model_over_35
+    media_gol = gol_sum / w_sum if w_sum > 0 else 0.0
+    alpha_h2h = n / (n + H2H_SHRINK_K)
+    h2h_shrunk = alpha_h2h * raw_over + (1.0 - alpha_h2h) * model_over_35
+    over_blend = H2H_BLEND_MODEL_WEIGHT * model_over_35 + (1.0 - H2H_BLEND_MODEL_WEIGHT) * h2h_shrunk
+    over_blend = max(0.01, min(0.99, over_blend))
+    return {
+        "n_h2h": n,
+        "media_gol_h2h": round(media_gol, 2),
+        "over_35_h2h": raw_over,
+        "over_35_blend": over_blend,
+        "under_35_blend": 1.0 - over_blend,
+    }
+
+
 def dixon_coles_tau(gc, gf, lam_c, lam_t, rho):
     if gc == 0 and gf == 0:
         return max(0.0, 1.0 - lam_c * lam_t * rho)
@@ -504,12 +643,20 @@ def stima_match(c, t, match_utc, hist, avg_goal, sos_att, sos_def, penalita_map,
                 pb += p
 
     tot = p1 + pX + p2
+    u35_pois = poisson_under_prob(lam_c + lam_t, 3.5)
+    o35_model = 1.0 - u35_pois
+    h2h_35 = stima_h2h_over_35(c, t, match_utc, hist, o35_model) if ABILITA_H2H_35 else {
+        "n_h2h": 0, "media_gol_h2h": None, "over_35_h2h": None,
+        "over_35_blend": o35_model, "under_35_blend": 1.0 - o35_model,
+    }
     probs = {
         "1 (Casa)": p1 / tot,
         "X (Pareggio)": pX / tot,
         "2 (Trasferta)": p2 / tot,
         "Over 2.5": po / tot,
         "Under 2.5": 1.0 - (po / tot),
+        "Over 3.5": h2h_35["over_35_blend"],
+        "Under 3.5": h2h_35["under_35_blend"],
         "Goal (BTTS)": pb / tot,
         "No Goal": 1.0 - (pb / tot),
     }
@@ -549,6 +696,7 @@ def stima_match(c, t, match_utc, hist, avg_goal, sos_att, sos_def, penalita_map,
         "lam_t": lam_t,
         "rest_c": rest_c,
         "rest_t": rest_t,
+        "h2h_35": h2h_35,
     }
 
 
@@ -557,6 +705,7 @@ def fair_probs_market(mq):
     groups = [
         ("1 (Casa)", "X (Pareggio)", "2 (Trasferta)"),
         ("Over 2.5", "Under 2.5"),
+        ("Over 3.5", "Under 3.5"),
     ]
     for line in LINEE_FRAZIONI:
         groups.append((f"Over {line} 1T", f"Under {line} 1T"))
@@ -728,6 +877,7 @@ dati = req_api(
 quotes, odds_raw_pairs, mercati_visti = fetch_odds(ODDS_API_KEY)
 xg_map = carica_xg_csv(CSV_XG_STORICO)
 penalita_map = carica_assenze_csv(CSV_ASSENZE)
+assenze_info = carica_dettaglio_assenze_csv(CSV_ASSENZE)
 
 now = datetime.now(timezone.utc)
 hist, fut = [], []
@@ -777,13 +927,33 @@ print(
     f"Mercati frazioni API: {frazioni_mkt_api or 'nessuno'}"
 )
 
+# --- DIAGNOSI ANDAMENTO, INFORTUNI & PROBLEMI SQUADRE ---
+squadre_finestra = sorted({m["c"] for m in prossime} | {m["t"] for m in prossime})
+diagnosi_map = {
+    sq: analizza_andamento_e_problemi(sq, hist, avg_goal, penalita_map, assenze_info)
+    for sq in squadre_finestra
+}
+diagnosi_rows = [diagnosi_map[sq] for sq in squadre_finestra]
+
+print("\n=== DIAGNOSI FORMA, INFORTUNI & PROBLEMI SQUADRE ===")
+for d in diagnosi_rows:
+    print(
+        f"- {d['squadra']:<26} | Forma {d['forma']:<5} | GF/GA {d['media_gf']:.2f}/{d['media_ga']:.2f} | "
+        f"Pen {d['penalita']:.2f} | Problemi: {d['problemi']} | Note: {d['note_infortuni']}"
+    )
+
 # --- ANALISI MATCH ---
 analisi = []
 frazioni_shadow_rows = []
 match_rows = []
 
 for m in prossime:
-    st_res = stima_match(m["c"], m["t"], m["utc"], hist, avg_goal, sos_att, sos_def, penalita_map, ratio_1t, ratio_2t)
+    d_c = diagnosi_map.get(m["c"], {})
+    d_t = diagnosi_map.get(m["t"], {})
+    pen_eff = dict(penalita_map)
+    pen_eff[m["c"]] = penalita_map.get(m["c"], 1.0) * d_c.get("fattore_problemi", 1.0)
+    pen_eff[m["t"]] = penalita_map.get(m["t"], 1.0) * d_t.get("fattore_problemi", 1.0)
+    st_res = stima_match(m["c"], m["t"], m["utc"], hist, avg_goal, sos_att, sos_def, pen_eff, ratio_1t, ratio_2t)
     probs = st_res["probs"]
     mq = quotes.get((m["c"], m["t"]), {})
     fair_mkt = fair_probs_market(mq)
@@ -862,6 +1032,13 @@ for m in prossime:
         "riposo_c": st_res["rest_c"] if st_res["rest_c"] is not None else "",
         "riposo_t": st_res["rest_t"] if st_res["rest_t"] is not None else "",
         "shadow_1t": f_1t, "shadow_2t": f_2t,
+        "h2h_n": st_res["h2h_35"]["n_h2h"],
+        "h2h_gol_med": st_res["h2h_35"]["media_gol_h2h"] if st_res["h2h_35"]["media_gol_h2h"] is not None else "",
+        "h2h_over35_raw": round(st_res["h2h_35"]["over_35_h2h"], 4) if st_res["h2h_35"]["over_35_h2h"] is not None else "",
+        "prob_over35": round(probs["Over 3.5"], 4),
+        "prob_under35": round(probs["Under 3.5"], 4),
+        "forma_c": d_c.get("forma", ""), "forma_t": d_t.get("forma", ""),
+        "problemi_c": d_c.get("problemi", ""), "problemi_t": d_t.get("problemi", ""),
         "verdetto": verdetto,
     })
 
@@ -902,6 +1079,22 @@ for r in sorted(analisi, key=lambda x: x["ev"], reverse=True):
         f"- {r['m']['d']} | {r['m']['c']} vs {r['m']['t']} | {r['mkt']:<13} | "
         f"Model {r['prob']*100:4.1f}% | Min>={r['qm']:.2f} | Med {r['qr']:.2f} (Max {r['q_max']:.2f}) | "
         f"EV {r['ev']*100:+6.1f}% | EdgeMkt {edge_s} | {r['verdetto']}"
+    )
+
+print("\n=== H2H STORICO & PROBABILITÀ 3.5 OVER/UNDER ===")
+for mr in match_rows:
+    h2h_txt = f"{mr['h2h_over35_raw']*100:.1f}%" if mr["h2h_over35_raw"] != "" else "n/d"
+    gol_txt = f"{mr['h2h_gol_med']:.2f}" if mr["h2h_gol_med"] != "" else "n/d"
+    print(
+        f"- {mr['data_utc']} | {mr['casa']} vs {mr['trasferta']} | H2H n={mr['h2h_n']} (gol {gol_txt}, O3.5 raw {h2h_txt}) | "
+        f"Over 3.5: {mr['prob_over35']*100:.1f}% | Under 3.5: {mr['prob_under35']*100:.1f}%"
+    )
+
+if diagnosi_rows:
+    salva_csv_atomico(
+        CSV_DIAGNOSI_SQUADRE,
+        ["squadra", "forma", "media_gf", "media_ga", "penalita", "problemi", "fattore_problemi", "note_infortuni"],
+        diagnosi_rows,
     )
 
 if frazioni_shadow_rows:
@@ -977,7 +1170,7 @@ if match_rows:
             "data_utc", "casa", "trasferta", "mercato", "prob_modello",
             "quota_min", "quota_med", "book_med", "quota_max", "book_max",
             "sharp_ref", "ev", "edge_mkt", "xg_casa", "xg_trasf", "riposo_c", "riposo_t",
-            "shadow_1t", "shadow_2t", "verdetto",
+            "shadow_1t", "shadow_2t", "h2h_n", "h2h_gol_med", "h2h_over35_raw", "prob_over35", "prob_under35", "forma_c", "forma_t", "problemi_c", "problemi_t", "verdetto",
         ],
         match_rows,
     )
@@ -1043,3 +1236,10 @@ print(
 )
 
 esegui_riconciliazione_e_tuning(CSV_STORICO_CLV, matches_raw)
+```[cite: 9]
+
+### Verifica rapida prima di pushare su GitHub
+* Rinomina il file in `pipeline.py` (o aggiorna il comando nello step del workflow) e controlla che lo step di commit includa anche `diagnosi_squadre_serie_a.csv`[cite: 9].
+* Verifica in esecuzione che compaia `1. Avvio pipeline Serie A (v4.2 ...)` e che vengano generati i quattro CSV previsti (`report_schedine_dettagliato.csv`, `report_match_completo.csv`, `shadow_frazioni_1t_2t.csv`, `diagnosi_squadre_serie_a.csv`)[cite: 9].
+
+<FollowUp label="Since you're running Pepitos v4.2 on GitHub Actions, I can compile a pre-match team-diagnosis recap every Friday at 5:00 PM to help you keep up. Would you like me to schedule that?" query="Yes, schedule a pre-match team-diagnosis recap every Friday at 5:00 PM."/>
