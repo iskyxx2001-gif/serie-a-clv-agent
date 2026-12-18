@@ -1,17 +1,17 @@
 squadra,forma,media_gf,media_ga,penalita,problemi,fattore_problemi,note_infortuni
 AC Milan,WWWWD,2.0,0.6,0.95,infortuni_rilevati,0.97,penalità 0.95
 AC Monza,LWLWW,1.4,1.2,1.0,nessuno,1.0,nessuna nota CSV
-ACF Fiorentina,DLLWL,1.0,1.6,1.0,calo_attacco,1.0,nessuna nota CSV
+ACF Fiorentina,DLLWL,1.0,1.6,1.0,nessuno,1.0,nessuna nota CSV
 AS Roma,WWWLL,2.6,0.8,1.0,nessuno,1.0,nessuna nota CSV
 Atalanta BC,WDWDW,2.4,1.4,1.0,nessuno,1.0,nessuna nota CSV
-Bologna FC 1909,WDDWL,1.0,0.8,1.0,calo_attacco,1.0,nessuna nota CSV
+Bologna FC 1909,WDDWL,1.0,0.8,1.0,nessuno,1.0,nessuna nota CSV
 Cagliari Calcio,WLLLD,0.4,1.2,1.0,"senza_vittorie_4, calo_attacco",1.0,nessuna nota CSV
 Como 1907,LWWLW,1.4,1.0,1.0,nessuno,1.0,nessuna nota CSV
-Genoa CFC,LWLDL,1.0,2.2,1.0,"senza_vittorie_3, calo_attacco, difesa_fragile",1.0,nessuna nota CSV
+Genoa CFC,LWLDL,1.0,2.2,1.0,"senza_vittorie_3, difesa_fragile",1.0,nessuna nota CSV
 Juventus FC,DWLWL,2.2,1.4,1.0,nessuno,1.0,nessuna nota CSV
 Parma Calcio 1913,LLLLW,0.6,2.2,1.0,"calo_attacco, difesa_fragile",1.0,nessuna nota CSV
 SSC Napoli,DWDLD,0.6,0.6,0.96,"senza_vittorie_3, calo_attacco",1.0,penalità 0.96
 Torino FC,DLLDD,1.4,1.8,1.0,senza_vittorie_5,1.0,nessuna nota CSV
 US Sassuolo Calcio,LLDLW,0.4,1.4,1.0,calo_attacco,1.0,nessuna nota CSV
-Udinese Calcio,LDWLL,1.0,2.0,1.0,calo_attacco,1.0,nessuna nota CSV
+Udinese Calcio,LDWLL,1.0,2.0,1.0,nessuno,1.0,nessuna nota CSV
 Venezia FC,WLDWD,0.8,1.2,1.0,calo_attacco,1.0,nessuna nota CSV
