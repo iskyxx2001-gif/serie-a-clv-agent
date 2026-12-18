@@ -6,13 +6,6 @@ import requests
 
 
 def _get_secret(name: str) -> str:
-    try:
-        from google.colab import userdata
-        v = userdata.get(name)
-        if v and not os.getenv(name):
-            os.environ[name] = v.strip()
-    except Exception:
-        pass
     return (os.getenv(name) or "").strip()
 
 
@@ -163,6 +156,9 @@ def main() -> None:
     print(f"Riconciliazione completata | Righe aggiornate: {aggiornate}")
     print(df.tail(15).to_string(index=False))
 
+
+if __name__ == "__main__":
+    main()
 
 if __name__ == "__main__":
     main()
