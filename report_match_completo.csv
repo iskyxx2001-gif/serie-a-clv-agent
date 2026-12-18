@@ -1,10 +1,9 @@
 data_utc,casa,trasferta,mercato,prob_modello,quota_min,quota_med,book_med,quota_max,book_max,sharp_ref,ev,edge_mkt,xg_casa,xg_trasf,riposo_c,riposo_t,shadow_1t,shadow_2t,verdetto
-2026-12-18 19:45,US Lecce,FC Internazionale Milano,1 (Casa),0.2601,4.15,71.38,Winamax (DE) [w-med],100.0,Betclic (FR),95.0,17.5694,0.2497,1.43,2.07,6.1,5.2,Over 0.5 1T (79.5%),Over 0.5 2T (85.3%),ANOMALIA
-2026-12-19 14:00,US Sassuolo Calcio,Parma Calcio 1913,2 (Trasferta),0.3312,3.26,4.2,Codere (IT) [w-med],4.6,Betfair,4.6,0.3902,0.1146,1.43,1.29,6.9,5.9,Over 0.5 1T (70.7%),Over 0.5 2T (77.4%),GIOCA
-2026-12-19 17:00,AC Milan,Como 1907,1 (Casa),0.5237,2.06,2.55,MyBookie.ag [w-med],2.69,1xBet,2.64,0.3357,0.1473,1.94,1.27,5.9,6.9,Over 0.5 1T (76.6%),Over 0.5 2T (82.8%),GIOCA
-2026-12-19 19:45,AS Roma,Juventus FC,Over 2.5,0.6948,1.55,1.68,LeoVegas (SE) [w-med],1.78,1xBet,1.68,0.1676,0.1338,2.52,1.09,6.3,5.0,Over 0.5 1T (80.5%),Over 0.5 2T (86.2%),GIOCA
-2026-12-20 11:30,ACF Fiorentina,Bologna FC 1909,Over 2.5,0.6242,1.73,1.93,LeoVegas (SE) [w-med],2.04,Matchbook,2.02,0.2046,0.1357,1.66,1.57,6.8,7.7,Over 0.5 1T (76.7%),Over 0.5 2T (82.9%),GIOCA
-2026-12-20 14:00,Torino FC,Cagliari Calcio,Over 2.5,0.5935,1.82,2.08,Unibet (SE) [w-med],2.17,1xBet,2.16,0.2345,0.1363,1.86,1.22,7.0,8.0,Over 0.5 1T (75.2%),Over 0.5 2T (81.5%),GIOCA
-2026-12-20 14:00,Venezia FC,AC Monza,2 (Trasferta),0.3291,3.28,3.14,Unibet (SE) [w-med],3.31,1xBet,3.3,0.0335,0.0279,1.54,1.36,8.0,5.8,Over 0.5 1T (73.0%),Over 0.5 2T (79.5%),SALTA
-2026-12-20 17:00,Genoa CFC,Udinese Calcio,Over 2.5,0.5629,1.92,2.31,Marathon Bet [w-med],2.5,Matchbook,2.5,0.3007,0.1668,1.78,1.16,6.0,8.9,Over 0.5 1T (73.6%),Over 0.5 2T (80.1%),ANOMALIA
-2026-12-20 19:45,Atalanta BC,SSC Napoli,1 (Casa),0.516,2.09,2.5,Codere (IT) [w-med],2.64,1xBet,2.62,0.2887,0.1362,1.95,1.31,6.1,7.0,Over 0.5 1T (77.1%),Over 0.5 2T (83.2%),GIOCA
+2026-12-19 14:00,US Sassuolo Calcio,Parma Calcio 1913,2 (Trasferta),0.3315,3.26,4.2,Codere (IT) [w-med],4.6,Betfair,4.6,0.3915,0.1149,1.44,1.29,6.9,5.9,Over 0.5 1T (70.8%),Over 0.5 2T (77.7%),GIOCA
+2026-12-19 17:00,AC Milan,Como 1907,Over 2.5,0.6238,1.73,1.77,Coolbet [w-med],1.84,Matchbook,1.84,0.1014,0.0838,1.96,1.27,5.9,6.9,Over 0.5 1T (76.6%),Over 0.5 2T (83.0%),NO_EDGE_MKT
+2026-12-19 19:45,AS Roma,Juventus FC,Over 2.5,0.6941,1.56,1.68,LeoVegas (SE) [w-med],1.78,1xBet,1.68,0.1672,0.1337,2.52,1.09,6.3,5.0,Over 0.5 1T (80.3%),Over 0.5 2T (86.2%),GIOCA
+2026-12-20 11:30,ACF Fiorentina,Bologna FC 1909,Over 2.5,0.6233,1.73,1.94,Marathon Bet [w-med],2.04,Matchbook,2.02,0.2066,0.1347,1.66,1.56,6.8,7.7,Over 0.5 1T (76.6%),Over 0.5 2T (82.9%),GIOCA
+2026-12-20 14:00,Torino FC,Cagliari Calcio,Over 2.5,0.5948,1.82,2.08,Unibet (SE) [w-med],2.17,1xBet,2.16,0.2376,0.1375,1.86,1.23,7.0,8.0,Over 0.5 1T (75.1%),Over 0.5 2T (81.6%),GIOCA
+2026-12-20 14:00,Venezia FC,AC Monza,2 (Trasferta),0.3286,3.29,3.14,Unibet (SE) [w-med],3.31,1xBet,3.3,0.0319,0.0274,1.54,1.36,8.0,5.8,Over 0.5 1T (72.9%),Over 0.5 2T (79.6%),SALTA
+2026-12-20 17:00,Genoa CFC,Udinese Calcio,Over 2.5,0.5629,1.92,2.32,Marathon Bet [w-med],2.5,Matchbook,2.5,0.3049,0.1667,1.78,1.16,6.0,8.9,Over 0.5 1T (73.5%),Over 0.5 2T (80.1%),ANOMALIA
+2026-12-20 19:45,Atalanta BC,SSC Napoli,1 (Casa),0.5163,2.09,2.5,Codere (IT) [w-med],2.64,1xBet,2.62,0.2894,0.1364,1.95,1.31,6.1,7.0,Over 0.5 1T (77.1%),Over 0.5 2T (83.4%),GIOCA
