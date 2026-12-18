@@ -31,5 +31,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git pull --rebase --autostash origin main
-          git add report_schedine_dettagliato.csv report_match_completo.csv storico_giocate_clv.csv
+          git add shadow_frazioni_1t_2t.csv report_schedine_dettagliato.csv report_match_completo.csv storico_giocate_clv.csv
           git diff --staged --quiet || (git commit -m "chore: aggiorna CLV e stato dell'agente ombra" && git push)
