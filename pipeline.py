@@ -94,6 +94,23 @@ DEFAULT_GIALLI_PER_90 = 0.22
 DEFAULT_ROSSI_PER_90 = 0.012
 CARTELLINI_FATTORE_ARBITRO_DEFAULT = 1.0
 
+# --- SCHEDINE CARTELLINI & FALLI GIOCATORI (SHADOW / REPORT) ---
+ABILITA_SCHEDINE_CARTELLINI_FALLI = True
+CSV_SCHEDINE_CARTELLINI_FALLI = "report_schedine_cartellini_falli.csv"
+DEFAULT_FALLI_PER_90 = 1.65
+LINEA_FALLI_GIOCATORE = 1.5
+CSV_STORICO_GIOCATORI_CARTELLINI = "storico_giocatori_cartellini_falli.csv"
+ABILITA_AUTO_FETCH_GIOCATORI = True
+API_FOOTBALL_KEY = os.getenv("API_FOOTBALL_KEY", "")
+API_FOOTBALL_SEASON = int(os.getenv("API_FOOTBALL_SEASON", "2026"))
+PESO_ANDAMENTO_GIOCATORE = 0.25
+PESO_CARATTERE_SPORTIVO = 0.20
+PESO_FALLI_GIA_FATTI = 0.15
+MIN_PROB_SINGOLA_CARTELLINO = 0.24
+MIN_PROB_FALLI_GIOCATORE = 0.50
+MAX_GAMBE_SCHEDINA_CARTELLINI = 3
+STAKE_PERC_SCHEDINA_CARTELLINI = 0.01  # 1% del bankroll virtuale (shadow/satellite)
+
 # --- GESTIONE BANKROLL & ESPOSIZIONE ---
 BANKROLL_VIRTUALE = 500.0          # alzato da 100€ a 500€
 USA_FLAT_STAKE = True
@@ -371,6 +388,155 @@ def analizza_andamento_e_problemi(sq: str, hist: list, avg_goal: float, penalita
     }
 
 
+def norm_player_name(s: str) -> str:
+    cleaned = strip_accents((s or "").strip().lower())
+    cleaned = re.sub(r"[^a-z0-9\s]", " ", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def fetch_giocatori_api_football(squadre_finestra: list) -> tuple:
+    """Fetch opzionale di rose e statistiche giocatori da API-Football (se API_FOOTBALL_KEY è impostata).
+    Include controllo errori API, paginazione e tetto squadre per proteggere la quota giornaliera.
+    Restituisce (players_list, storico_dict) oppure ([], {})."""
+    if not ABILITA_AUTO_FETCH_GIOCATORI or not API_FOOTBALL_KEY or not squadre_finestra:
+        return [], {}
+    headers = {"x-apisports-key": API_FOOTBALL_KEY}
+    max_teams = int(os.getenv("API_FOOTBALL_MAX_TEAMS", "12"))
+    try:
+        teams_resp = req_api(
+            "https://v3.football.api-sports.io/teams",
+            headers=headers,
+            params={"league": 135, "season": API_FOOTBALL_SEASON},
+            tag="APIFootball-Teams",
+        )
+    except Exception as e:
+        print(f"[Cartellini/AutoFetch] Teams non disponibili ({e}), uso solo CSV.")
+        return [], {}
+
+    if teams_resp.get("errors"):
+        print(f"[Cartellini/AutoFetch] Errore API Teams: {teams_resp.get('errors')}, uso solo CSV.")
+        return [], {}
+
+    team_id_map = {}
+    for item in teams_resp.get("response", []) or []:
+        t_info = item.get("team") or {}
+        t_name = norm(t_info.get("name", ""))
+        t_id = t_info.get("id")
+        if t_name and t_id:
+            team_id_map[t_name] = t_id
+
+    players_out = []
+    storico_out = {}
+    squadre_da_fetchare = squadre_finestra[:max_teams] if max_teams > 0 else squadre_finestra
+
+    for sq in squadre_da_fetchare:
+        tid = team_id_map.get(sq)
+        if not tid:
+            continue
+        page = 1
+        total_pages = 1
+        while page <= total_pages:
+            try:
+                p_resp = req_api(
+                    "https://v3.football.api-sports.io/players",
+                    headers=headers,
+                    params={"team": tid, "season": API_FOOTBALL_SEASON, "page": page},
+                    tag="APIFootball-Players",
+                )
+            except Exception as e:
+                print(f"[Cartellini/AutoFetch] Errore giocatori {sq} (pag {page}): {e}")
+                break
+
+            if p_resp.get("errors"):
+                print(f"[Cartellini/AutoFetch] Errore API Players {sq}: {p_resp.get('errors')}")
+                break
+
+            paging = p_resp.get("paging") or {}
+            total_pages = min(3, max(1, int(paging.get("total") or 1)))
+
+            for entry in p_resp.get("response", []) or []:
+                p_info = entry.get("player") or {}
+                nome = (p_info.get("name") or "").strip()
+                if not nome:
+                    continue
+                stats_list = entry.get("statistics") or []
+                st = stats_list[0] if stats_list else {}
+                games = st.get("games") or {}
+                cards = st.get("cards") or {}
+                fouls = st.get("fouls") or {}
+                app = max(1, int(games.get("appearences") or 1))
+                mins = float(games.get("minutes") or (app * 70))
+                min_att = max(25.0, min(90.0, mins / app))
+                yc = float(cards.get("yellow") or 0)
+                rc = float(cards.get("red") or 0)
+                fc = float(fouls.get("committed") or 0)
+                y90 = max(0.02, min(1.2, (yc * 90.0) / max(mins, 90.0)))
+                r90 = max(0.001, min(0.25, (rc * 90.0) / max(mins, 90.0)))
+                f90 = max(0.2, min(5.5, (fc * 90.0) / max(mins, 90.0)))
+                ruolo = ((games.get("position") or "")[:3]).upper()
+                players_out.append({
+                    "squadra": sq,
+                    "giocatore": nome,
+                    "ruolo": ruolo,
+                    "gialli_per_90": y90,
+                    "rossi_per_90": r90,
+                    "minuti_attesi": min_att,
+                    "fattore_arbitro": CARTELLINI_FATTORE_ARBITRO_DEFAULT,
+                    "diffidato": False,
+                    "falli_per_90": f90,
+                    "linea_falli": LINEA_FALLI_GIOCATORE,
+                    "carattere_sportivo": 1.0,
+                    "falli_gia_fatti": fc,
+                    "partite_giocate": float(app),
+                    "andamento_recente": 1.0,
+                    "gialli_ultime_n": yc,
+                    "falli_ultime_n": fc,
+                })
+                storico_out[(sq, norm_player_name(nome))] = {
+                    "ultime_partite_gialli": yc,
+                    "ultime_partite_rossi": rc,
+                    "ultime_partite_falli": fc,
+                    "carattere_sportivo": max(0.6, min(1.6, 1.0 + 0.12 * (f90 - DEFAULT_FALLI_PER_90))),
+                    "falli_gia_fatti_stagione": fc,
+                    "partite_giocate_stagione": float(app),
+                    "andamento_recente_score": max(0.7, min(1.4, 1.0 + 0.10 * (y90 - DEFAULT_GIALLI_PER_90) / max(DEFAULT_GIALLI_PER_90, 0.05))),
+                }
+            page += 1
+
+    if players_out:
+        print(f"[Cartellini/AutoFetch] Scaricati {len(players_out)} giocatori da API-Football.")
+    return players_out, storico_out
+
+def carica_storico_giocatori_cf(path: str) -> dict:
+    """Carica storico recente per giocatore (ultime gare gialli/rossi/falli, indice carattere, falli già fatti)."""
+    storico = {}
+    if not os.path.exists(path) or os.path.getsize(path) == 0:
+        return storico
+    with open(path, "r", newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            sq = norm(row.get("squadra", ""))
+            giocatore = norm_player_name(row.get("giocatore") or row.get("nome") or "")
+            if not giocatore:
+                continue
+            def _f(key, default):
+                try:
+                    val = row.get(key)
+                    return float(val) if val not in (None, "") else default
+                except (TypeError, ValueError):
+                    return default
+            storico[(sq, giocatore)] = {
+                "ultime_partite_gialli": _f("ultime_partite_gialli", 0.0),
+                "ultime_partite_rossi": _f("ultime_partite_rossi", 0.0),
+                "ultime_partite_falli": _f("ultime_partite_falli", 0.0),
+                "carattere_sportivo": max(0.5, min(1.8, _f("carattere_sportivo", 1.0))),
+                "falli_gia_fatti_stagione": max(0.0, _f("falli_gia_fatti_stagione", 0.0)),
+                "partite_giocate_stagione": max(1.0, _f("partite_giocate_stagione", 1.0)),
+                "andamento_recente_score": max(0.6, min(1.6, _f("andamento_recente_score", 1.0))),
+            }
+    print(f"[Cartellini/Falli] Caricati {len(storico)} profili storici individuali da {path}.")
+    return storico
+
+
 def carica_giocatori_cartellini_csv(path: str) -> list:
     """Carica statistiche per giocatore (gialli/90, rossi/90, minuti attesi, ruolo, squadra, arbitro/match)."""
     rows = []
@@ -398,6 +564,26 @@ def carica_giocatori_cartellini_csv(path: str) -> list:
                 fatt_arb = float(row.get("fattore_arbitro") or CARTELLINI_FATTORE_ARBITRO_DEFAULT)
             except (TypeError, ValueError):
                 fatt_arb = CARTELLINI_FATTORE_ARBITRO_DEFAULT
+            try:
+                f90 = float(row.get("falli_per_90") or DEFAULT_FALLI_PER_90)
+            except (TypeError, ValueError):
+                f90 = DEFAULT_FALLI_PER_90
+            try:
+                linea_falli = float(row.get("linea_falli") or LINEA_FALLI_GIOCATORE)
+            except (TypeError, ValueError):
+                linea_falli = LINEA_FALLI_GIOCATORE
+            def _opt_float(k, default):
+                try:
+                    v = row.get(k)
+                    return float(v) if v not in (None, "") else default
+                except (TypeError, ValueError):
+                    return default
+            carattere_sportivo = max(0.5, min(1.8, _opt_float("carattere_sportivo", 1.0)))
+            falli_gia_fatti = max(0.0, _opt_float("falli_gia_fatti", 0.0))
+            partite_giocate = max(1.0, _opt_float("partite_giocate", 1.0))
+            andamento_recente = max(0.6, min(1.6, _opt_float("andamento_recente", 1.0)))
+            gialli_ultime_n = max(0.0, _opt_float("gialli_ultime_n", 0.0))
+            falli_ultime_n = max(0.0, _opt_float("falli_ultime_n", 0.0))
             rows.append({
                 "squadra": sq,
                 "giocatore": giocatore,
@@ -407,12 +593,20 @@ def carica_giocatori_cartellini_csv(path: str) -> list:
                 "minuti_attesi": max(1.0, min(95.0, min_att)),
                 "fattore_arbitro": max(0.6, min(1.6, fatt_arb)),
                 "diffidato": (row.get("diffidato") or "").strip().lower() in ("1", "si", "sì", "true", "yes"),
+                "falli_per_90": max(0.1, min(6.0, f90)),
+                "linea_falli": max(0.5, min(5.5, linea_falli)),
+                "carattere_sportivo": carattere_sportivo,
+                "falli_gia_fatti": falli_gia_fatti,
+                "partite_giocate": partite_giocate,
+                "andamento_recente": andamento_recente,
+                "gialli_ultime_n": gialli_ultime_n,
+                "falli_ultime_n": falli_ultime_n,
             })
     print(f"[Cartellini] Caricati {len(rows)} giocatori da {path}.")
     return rows
 
 
-def stima_cartellini_giocatore(player: dict, match_info: dict, d_sq: dict, d_opp: dict) -> dict:
+def stima_cartellini_giocatore(player: dict, match_info: dict, d_sq: dict, d_opp: dict, storico_player: dict = None) -> dict:
     """Stima lambda e probabilità (Poisson) di giallo, rosso e almeno 1 cartellino per giocatore."""
     min_ratio = player["minuti_attesi"] / 90.0
     fatt_arb = player["fattore_arbitro"]
@@ -424,13 +618,39 @@ def stima_cartellini_giocatore(player: dict, match_info: dict, d_sq: dict, d_opp
     fatt_problemi = 1.06 if "difesa_fragile" in (d_sq.get("problemi") or "") else 1.0
     fatt_panchina = 1.05 if (d_sq.get("panchina_ok") or "").strip().lower() == "corta" else 1.0
 
-    mult = fatt_arb * fatt_ritmo * fatt_diff * fatt_problemi * fatt_panchina
-    lam_giallo = max(0.01, player["gialli_per_90"] * min_ratio * mult)
-    lam_rosso = max(0.001, player["rossi_per_90"] * min_ratio * (0.5 * (1.0 + mult)))
+    st_p = storico_player or {}
+    carattere = max(0.5, min(1.8, st_p.get("carattere_sportivo", player.get("carattere_sportivo", 1.0))))
+    andamento = max(0.6, min(1.6, st_p.get("andamento_recente_score", player.get("andamento_recente", 1.0))))
+    falli_fatti = max(0.0, st_p.get("falli_gia_fatti_stagione", player.get("falli_gia_fatti", 0.0)))
+    partite_g = max(1.0, st_p.get("partite_giocate_stagione", player.get("partite_giocate", 1.0)))
+    falli_per_gara_reali = falli_fatti / partite_g
+
+    fatt_carattere = max(0.75, min(1.45, 1.0 + PESO_CARATTERE_SPORTIVO * (carattere - 1.0)))
+    fatt_andamento = max(0.75, min(1.45, 1.0 + PESO_ANDAMENTO_GIOCATORE * (andamento - 1.0)))
+    ratio_falli_reali = falli_per_gara_reali / max(player.get("falli_per_90", DEFAULT_FALLI_PER_90), 0.5)
+    fatt_falli_fatti = max(0.80, min(1.35, 1.0 + PESO_FALLI_GIA_FATTI * (ratio_falli_reali - 1.0)))
+
+    gialli_ult = max(0.0, st_p.get("ultime_partite_gialli", player.get("gialli_ultime_n", 0.0)))
+    falli_ult = max(0.0, st_p.get("ultime_partite_falli", player.get("falli_ultime_n", 0.0)))
+    fatt_ult_g = max(0.85, min(1.30, 1.0 + 0.08 * min(gialli_ult, 3.0)))
+    fatt_ult_f = max(0.85, min(1.25, 1.0 + 0.04 * min(falli_ult / max(partite_g, 1.0), 3.0)))
+
+    mult_base = fatt_arb * fatt_ritmo * fatt_diff * fatt_problemi * fatt_panchina
+    mult_giallo = mult_base * fatt_carattere * fatt_andamento * fatt_ult_g
+    mult_rosso = mult_base * (0.5 * (1.0 + fatt_carattere * fatt_andamento))
+
+    lam_giallo = max(0.01, player["gialli_per_90"] * min_ratio * mult_giallo)
+    lam_rosso = max(0.001, player["rossi_per_90"] * min_ratio * mult_rosso)
 
     p_giallo = 1.0 - math.exp(-lam_giallo)
     p_rosso = 1.0 - math.exp(-lam_rosso)
     p_qualsiasi = 1.0 - math.exp(-(lam_giallo + lam_rosso))
+
+    falli_base_90 = 0.65 * player.get("falli_per_90", DEFAULT_FALLI_PER_90) + 0.35 * falli_per_gara_reali
+    lam_falli = max(0.1, falli_base_90 * min_ratio * (0.5 * (1.0 + mult_base)) * fatt_carattere * fatt_falli_fatti * fatt_ult_f)
+    linea_f = player.get("linea_falli", LINEA_FALLI_GIOCATORE)
+    p_under_falli = poisson_under_prob(lam_falli, linea_f)
+    p_over_falli = max(0.01, min(0.99, 1.0 - p_under_falli))
 
     return {
         "data_utc": match_info["d"],
@@ -448,6 +668,14 @@ def stima_cartellini_giocatore(player: dict, match_info: dict, d_sq: dict, d_opp
         "quota_fair_rosso": round(1.0 / max(p_rosso, 1e-5), 2),
         "prob_qualsiasi_cartellino": round(p_qualsiasi, 4),
         "quota_fair_qualsiasi": round(1.0 / max(p_qualsiasi, 1e-4), 2),
+        "carattere_sportivo": round(carattere, 2),
+        "andamento_recente": round(andamento, 2),
+        "falli_gia_fatti": round(falli_fatti, 1),
+        "falli_per_gara_reali": round(falli_per_gara_reali, 2),
+        "lam_falli": round(lam_falli, 2),
+        "linea_falli": linea_f,
+        "prob_over_falli": round(p_over_falli, 4),
+        "quota_fair_over_falli": round(1.0 / max(p_over_falli, 1e-4), 2),
     }
 
 
@@ -1022,6 +1250,7 @@ xg_map = carica_xg_csv(CSV_XG_STORICO)
 penalita_map = carica_assenze_csv(CSV_ASSENZE)
 assenze_info = carica_dettaglio_assenze_csv(CSV_ASSENZE)
 giocatori_cartellini_raw = carica_giocatori_cartellini_csv(CSV_GIOCATORI_CARTELLINI) if ABILITA_CARTELLINI_GIOCATORI else []
+storico_giocatori_cf = carica_storico_giocatori_cf(CSV_STORICO_GIOCATORI_CARTELLINI) if ABILITA_CARTELLINI_GIOCATORI else {}
 
 now = datetime.now(timezone.utc)
 hist, fut = [], []
@@ -1336,7 +1565,18 @@ if ABILITA_CARTELLINI_GIOCATORI and giocatori_cartellini_raw and match_rows:
         match_by_team[mr["casa"]] = (m_ctx, "casa")
         match_by_team[mr["trasferta"]] = (m_ctx, "trasferta")
 
-    for pl in giocatori_cartellini_raw:
+    auto_players, auto_storico = fetch_giocatori_api_football(squadre_finestra)
+    if auto_storico:
+        merged_storico = dict(auto_storico)
+        merged_storico.update(storico_giocatori_cf)
+        storico_giocatori_cf = merged_storico
+
+    csv_keys = {(p["squadra"], norm_player_name(p["giocatore"])) for p in giocatori_cartellini_raw}
+    players_pool = list(giocatori_cartellini_raw) + [
+        p for p in auto_players if (p["squadra"], norm_player_name(p["giocatore"])) not in csv_keys
+    ]
+
+    for pl in players_pool:
         sq = pl["squadra"]
         if sq not in match_by_team:
             continue
@@ -1344,7 +1584,8 @@ if ABILITA_CARTELLINI_GIOCATORI and giocatori_cartellini_raw and match_rows:
         opp = m_ctx["t"] if lato == "casa" else m_ctx["c"]
         d_sq = diagnosi_map.get(sq, {})
         d_opp = diagnosi_map.get(opp, {})
-        cartellini_rows.append(stima_cartellini_giocatore(pl, m_ctx, d_sq, d_opp))
+        st_pl = storico_giocatori_cf.get((sq, norm_player_name(pl['giocatore'])))
+        cartellini_rows.append(stima_cartellini_giocatore(pl, m_ctx, d_sq, d_opp, st_pl))
 
     cartellini_rows.sort(key=lambda r: (r["prob_giallo"], r["prob_rosso"]), reverse=True)
     print("\n=== PROBABILITÀ CARTELLINI GIALLI / ROSSI GIOCATORI (TOP 15) ===")
@@ -1362,9 +1603,100 @@ if ABILITA_CARTELLINI_GIOCATORI and giocatori_cartellini_raw and match_rows:
             "lam_giallo", "prob_giallo", "quota_fair_giallo",
             "lam_rosso", "prob_rosso", "quota_fair_rosso",
             "prob_qualsiasi_cartellino", "quota_fair_qualsiasi",
+            "carattere_sportivo", "andamento_recente", "falli_gia_fatti", "falli_per_gara_reali",
+            "lam_falli", "linea_falli", "prob_over_falli", "quota_fair_over_falli",
         ],
         cartellini_rows,
     )
+# --- SCHEDINE CARTELLINI & FALLI GIOCATORI ---
+schedine_cf_rows = []
+if ABILITA_SCHEDINE_CARTELLINI_FALLI and cartellini_rows:
+    stake_cf = round(BANKROLL_VIRTUALE * STAKE_PERC_SCHEDINA_CARTELLINI, 2)
+
+    top_gialli = [r for r in cartellini_rows if r["prob_giallo"] >= MIN_PROB_SINGOLA_CARTELLINO][:3]
+    for i, r in enumerate(top_gialli, 1):
+        schedine_cf_rows.append({
+            "tipo": f"SINGOLA CARTELLINO #{i}",
+            "badge": "FAIR / SHADOW",
+            "n_eventi": 1,
+            "eventi": f"{r['match']} | {r['giocatore']} ({r['squadra']}) [Cartellino Giallo @{r['quota_fair_giallo']:.2f}]",
+            "prob_stimata": r["prob_giallo"],
+            "quota_tot": r["quota_fair_giallo"],
+            "stake_eur": stake_cf,
+            "potenziale_eur": round(stake_cf * r["quota_fair_giallo"], 2),
+        })
+
+    top_falli = sorted(
+        [r for r in cartellini_rows if r["prob_over_falli"] >= MIN_PROB_FALLI_GIOCATORE],
+        key=lambda x: x["prob_over_falli"],
+        reverse=True,
+    )[:3]
+    for i, r in enumerate(top_falli, 1):
+        schedine_cf_rows.append({
+            "tipo": f"SINGOLA FALLI #{i}",
+            "badge": "FAIR / SHADOW",
+            "n_eventi": 1,
+            "eventi": f"{r['match']} | {r['giocatore']} ({r['squadra']}) [Over {r['linea_falli']} Falli @{r['quota_fair_over_falli']:.2f}]",
+            "prob_stimata": r["prob_over_falli"],
+            "quota_tot": r["quota_fair_over_falli"],
+            "stake_eur": stake_cf,
+            "potenziale_eur": round(stake_cf * r["quota_fair_over_falli"], 2),
+        })
+
+    combo_legs = []
+    used_players = set()
+    for r in top_falli:
+        if r["giocatore"] not in used_players:
+            combo_legs.append((
+                f"{r['match']} | {r['giocatore']} [Over {r['linea_falli']} Falli @{r['quota_fair_over_falli']:.2f}]",
+                r["prob_over_falli"],
+                r["quota_fair_over_falli"],
+            ))
+            used_players.add(r["giocatore"])
+        if len(combo_legs) >= 2:
+            break
+    for r in top_gialli:
+        if r["giocatore"] not in used_players:
+            combo_legs.append((
+                f"{r['match']} | {r['giocatore']} [Cartellino Giallo @{r['quota_fair_giallo']:.2f}]",
+                r["prob_giallo"],
+                r["quota_fair_giallo"],
+            ))
+            used_players.add(r["giocatore"])
+        if len(combo_legs) >= MAX_GAMBE_SCHEDINA_CARTELLINI:
+            break
+
+    if len(combo_legs) >= 2:
+        p_combo = 1.0
+        q_combo = 1.0
+        for _, p_leg, q_leg in combo_legs:
+            p_combo *= p_leg
+            q_combo *= q_leg
+        q_combo = round(q_combo, 2)
+        schedine_cf_rows.append({
+            "tipo": f"COMBO FALLI+CARTELLINI {len(combo_legs)}X",
+            "badge": "FAIR / SHADOW",
+            "n_eventi": len(combo_legs),
+            "eventi": " ; ".join(lbl for lbl, _, _ in combo_legs),
+            "prob_stimata": round(p_combo, 4),
+            "quota_tot": q_combo,
+            "stake_eur": stake_cf,
+            "potenziale_eur": round(stake_cf * q_combo, 2),
+        })
+
+    if schedine_cf_rows:
+        print("\n=== SCHEDINE CARTELLINI & FALLI GIOCATORI (FAIR / SHADOW) ===")
+        for sc in schedine_cf_rows:
+            print(
+                f"- {sc['tipo']:<28} | @{sc['quota_tot']:.2f} | Prob {sc['prob_stimata']*100:.1f}% | "
+                f"Stake €{sc['stake_eur']:.2f} -> Pot. €{sc['potenziale_eur']:.2f} | {sc['eventi']}"
+            )
+        salva_csv_atomico(
+            CSV_SCHEDINE_CARTELLINI_FALLI,
+            ["tipo", "badge", "n_eventi", "eventi", "prob_stimata", "quota_tot", "stake_eur", "potenziale_eur"],
+            schedine_cf_rows,
+        )
+
 elif ABILITA_CARTELLINI_GIOCATORI:
     print(f"\n[Cartellini] Nessun dato in {CSV_GIOCATORI_CARTELLINI} (colonne attese: squadra,giocatore,ruolo,gialli_per_90,rossi_per_90,minuti_attesi,fattore_arbitro,diffidato).")
 
@@ -1452,3 +1784,8 @@ print(
 )
 
 esegui_riconciliazione_e_tuning(CSV_STORICO_CLV, matches_raw)
+
+
+
+
+
