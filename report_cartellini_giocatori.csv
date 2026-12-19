@@ -1,0 +1,4 @@
+data_utc,match,squadra,giocatore,ruolo,minuti_attesi,diffidato,lam_giallo,prob_giallo,quota_fair_giallo,lam_rosso,prob_rosso,quota_fair_rosso,prob_qualsiasi_cartellino,quota_fair_qualsiasi,carattere_sportivo,andamento_recente,falli_gia_fatti,falli_per_gara_reali,lam_falli,linea_falli,prob_over_falli,quota_fair_over_falli
+2026-12-20 19:45,Atalanta BC vs SSC Napoli,SSC Napoli,Frank Anguissa,CC,80.0,si,0.488,0.3863,2.59,0.0209,0.0207,48.43,0.399,2.51,1.22,1.18,31.0,2.07,2.48,1.5,0.7082,1.41
+2026-12-20 19:45,Atalanta BC vs SSC Napoli,SSC Napoli,Alessandro Buongiorno,DC,70.0,no,0.298,0.2579,3.88,0.0131,0.013,76.86,0.2675,3.74,1.06,1.05,19.0,1.58,1.52,1.5,0.4503,2.22
+2026-12-20 19:45,Atalanta BC vs SSC Napoli,SSC Napoli,Stanislav Lobotka,CC,84.0,no,0.26,0.2288,4.37,0.0101,0.0101,99.28,0.2366,4.23,0.88,0.92,18.0,1.29,1.43,1.5,0.4168,2.4
