@@ -244,7 +244,7 @@ def carica_assenze_csv(path: str) -> dict:
 
 
 def carica_dettaglio_assenze_csv(path: str) -> dict:
-    """Legge eventuali note/infortuni/assenze opzionali da assenze_serie_a.csv."""
+    """Legge penalità e colonne descrittive opzionali (giocatori mancanti, motivo, panchina, note) da assenze_serie_a.csv."""
     info = {}
     if not os.path.exists(path) or os.path.getsize(path) == 0:
         return info
@@ -253,12 +253,18 @@ def carica_dettaglio_assenze_csv(path: str) -> dict:
             sq = norm(row.get("squadra", ""))
             if not sq:
                 continue
-            note = (row.get("infortuni") or row.get("note") or row.get("assenze") or "").strip()
             try:
                 pen = float(row.get("penalita"))
             except (TypeError, ValueError):
                 pen = 1.0
-            info[sq] = {"penalita": pen, "note": note}
+            info[sq] = {
+                "penalita": max(0.75, min(1.05, pen)),
+                "giocatori_mancanti": (row.get("giocatori_mancanti") or "").strip(),
+                "motivo_assenze": (row.get("motivo_assenze") or "").strip(),
+                "panchina_ok": (row.get("panchina_ok") or "").strip(),
+                "panchina_riserve": (row.get("panchina_riserve") or "").strip(),
+                "note": (row.get("note") or row.get("infortuni") or row.get("assenze") or "").strip(),
+            }
     return info
 
 
@@ -296,7 +302,20 @@ def analizza_andamento_e_problemi(sq: str, hist: list, avg_goal: float, penalita
     media_ga = (sum(ga_list) / n) if n else avg_goal
 
     pen = penalita_map.get(sq, 1.0)
-    note_ass = (assenze_info.get(sq) or {}).get("note", "")
+    det_ass = assenze_info.get(sq) or {}
+    mancanti = det_ass.get("giocatori_mancanti", "")
+    motivo = det_ass.get("motivo_assenze", "")
+    panchina_ok = det_ass.get("panchina_ok", "")
+    riserve = det_ass.get("panchina_riserve", "")
+    note_raw = det_ass.get("note", "")
+
+    parti_nota = [x for x in [
+        f"out: {mancanti}" if mancanti else "",
+        f"({motivo})" if motivo else "",
+        f"panchina: {panchina_ok}" if panchina_ok else "",
+        note_raw,
+    ] if x]
+    note_ass = " | ".join(parti_nota)
 
     problemi = []
     if loss_streak >= SERIE_NEGATIVA_SOGLIA:
@@ -322,6 +341,10 @@ def analizza_andamento_e_problemi(sq: str, hist: list, avg_goal: float, penalita
         "media_gf": round(media_gf, 2),
         "media_ga": round(media_ga, 2),
         "penalita": round(pen, 3),
+        "giocatori_mancanti": mancanti,
+        "motivo_assenze": motivo,
+        "panchina_ok": panchina_ok,
+        "panchina_riserve": riserve,
         "note_infortuni": note_ass or ("nessuna nota CSV" if pen == 1.0 else f"penalità {pen:.2f}"),
         "problemi": ", ".join(problemi) if problemi else "nessuno",
         "fattore_problemi": round(fattore_problemi, 3),
@@ -1093,7 +1116,11 @@ for mr in match_rows:
 if diagnosi_rows:
     salva_csv_atomico(
         CSV_DIAGNOSI_SQUADRE,
-        ["squadra", "forma", "media_gf", "media_ga", "penalita", "problemi", "fattore_problemi", "note_infortuni"],
+        [
+            "squadra", "forma", "media_gf", "media_ga", "penalita",
+            "problemi", "fattore_problemi", "giocatori_mancanti",
+            "motivo_assenze", "panchina_ok", "panchina_riserve", "note_infortuni",
+        ],
         diagnosi_rows,
     )
 
