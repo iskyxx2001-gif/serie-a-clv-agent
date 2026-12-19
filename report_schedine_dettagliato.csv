@@ -1,6 +1,6 @@
 tipo,badge,n_eventi,eventi,prob_stimata,quota_tot,ev,stake_pct,stake_eur,potenziale_eur
-SINGOLA #1,CORE / GIOCA,1,Torino FC vs Cagliari Calcio [Over 2.5 @2.08 Unibet (SE) [w-med]],0.5983,2.08,0.2465,2.0,10.0,20.83
-SINGOLA #2,CORE / GIOCA,1,ACF Fiorentina vs Bologna FC 1909 [Over 2.5 @1.90 Nordic Bet [w-med]],0.6245,1.9,0.1869,2.0,10.0,19.01
-SINGOLA #3,CORE / GIOCA,1,AS Roma vs Juventus FC [Over 2.5 @1.66 Betsson [w-med]],0.6978,1.66,0.1602,2.0,10.0,16.63
-VALORE DOPPIA,SATELLITE / GIOCA,2,Torino FC vs Cagliari Calcio [Over 2.5 @2.08 Unibet (SE) [w-med]] ; ACF Fiorentina vs Bologna FC 1909 [Over 2.5 @1.90 Nordic Bet [w-med]],0.3736,3.96,0.4795,1.0,5.0,19.8
-VALORE TRIPLA,SATELLITE / GIOCA,3,Torino FC vs Cagliari Calcio [Over 2.5 @2.08 Unibet (SE) [w-med]] ; ACF Fiorentina vs Bologna FC 1909 [Over 2.5 @1.90 Nordic Bet [w-med]] ; AS Roma vs Juventus FC [Over 2.5 @1.66 Betsson [w-med]],0.2607,6.58,0.7166,0.5,2.5,16.46
+SINGOLA #1,CORE / GIOCA,1,Torino FC vs Cagliari Calcio [Over 2.5 @2.09 Coolbet [w-med]],0.5984,2.09,0.2476,2.0,10.0,20.85
+SINGOLA #2,CORE / GIOCA,1,ACF Fiorentina vs Bologna FC 1909 [Over 2.5 @1.90 Nordic Bet [w-med]],0.624,1.9,0.186,2.0,10.0,19.01
+SINGOLA #3,CORE / GIOCA,1,AS Roma vs Juventus FC [Over 2.5 @1.65 LeoVegas (SE) [w-med]],0.6971,1.65,0.1523,2.0,10.0,16.53
+VALORE DOPPIA,SATELLITE / GIOCA,2,Torino FC vs Cagliari Calcio [Over 2.5 @2.09 Coolbet [w-med]] ; ACF Fiorentina vs Bologna FC 1909 [Over 2.5 @1.90 Nordic Bet [w-med]],0.3734,3.96,0.4797,1.0,5.0,19.81
+VALORE TRIPLA,SATELLITE / GIOCA,3,Torino FC vs Cagliari Calcio [Over 2.5 @2.09 Coolbet [w-med]] ; ACF Fiorentina vs Bologna FC 1909 [Over 2.5 @1.90 Nordic Bet [w-med]] ; AS Roma vs Juventus FC [Over 2.5 @1.65 LeoVegas (SE) [w-med]],0.2603,6.55,0.705,0.5,2.5,16.38
