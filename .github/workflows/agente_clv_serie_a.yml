@@ -23,7 +23,7 @@ jobs:
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
           FOOTBALL_DATA_KEY: ${{ secrets.FOOTBALL_DATA_KEY }}
           API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
-          API_FOOTBALL_SEASON: "2026"
+          API_FOOTBALL_SEASON: "2025"
           API_FOOTBALL_MAX_TEAMS: "12"
         run: |
           python -u pipeline.py
