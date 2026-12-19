@@ -65,6 +65,17 @@ LINEE_FRAZIONI = (0.5, 1.5, 2.5)
 QUOTA_1T_DEFAULT = 0.44            # quota media gol/xG nel 1° tempo se manca HT reale
 QUOTA_2T_DEFAULT = 0.56            # quota media gol/xG nel 2° tempo se manca HT reale
 
+# --- MULTIGOL (SHADOW / REPORT) ---
+ABILITA_MULTIGOL = True
+MULTIGOL_RANGES = {
+    "Multigol 1-2": (1, 2),
+    "Multigol 1-3": (1, 3),
+    "Multigol 1-4": (1, 4),
+    "Multigol 2-4": (2, 4),
+    "Multigol 2-5": (2, 5),
+    "Multigol 3-5": (3, 5),
+}
+
 SHARP_BOOK_WEIGHTS = {
     "pinnacle": 3.0,
     "matchbook": 2.0,
@@ -650,6 +661,8 @@ def stima_match(c, t, match_utc, hist, avg_goal, sos_att, sos_def, penalita_map,
     )
 
     p1 = pX = p2 = po = pb = 0.0
+    mg_sums = {k: 0.0 for k in MULTIGOL_RANGES} if ABILITA_MULTIGOL else {}
+
     for gc in range(MAX_GOL_POISSON + 1):
         for gf in range(MAX_GOL_POISSON + 1):
             tau = dixon_coles_tau(gc, gf, lam_c, lam_t, RHO_DIXON_COLES)
@@ -660,10 +673,15 @@ def stima_match(c, t, match_utc, hist, avg_goal, sos_att, sos_def, penalita_map,
                 pX += p
             else:
                 p2 += p
-            if gc + gf >= 3:
+            tot_g = gc + gf
+            if tot_g >= 3:
                 po += p
             if gc >= 1 and gf >= 1:
                 pb += p
+            if ABILITA_MULTIGOL:
+                for mg_name, (lo, hi) in MULTIGOL_RANGES.items():
+                    if lo <= tot_g <= hi:
+                        mg_sums[mg_name] += p
 
     tot = p1 + pX + p2
     u35_pois = poisson_under_prob(lam_c + lam_t, 3.5)
@@ -684,6 +702,13 @@ def stima_match(c, t, match_utc, hist, avg_goal, sos_att, sos_def, penalita_map,
         "No Goal": 1.0 - (pb / tot),
     }
 
+    multigol_probs = {}
+    if ABILITA_MULTIGOL:
+        for mg_name, val in mg_sums.items():
+            p_mg = val / tot
+            probs[mg_name] = p_mg
+            multigol_probs[mg_name] = p_mg
+
     if ABILITA_MERCATI_FRAZIONI:
         lam_1t_tot = (lam_c + lam_t) * ratio_1t
         lam_2t_tot = (lam_c + lam_t) * ratio_2t
@@ -698,6 +723,10 @@ def stima_match(c, t, match_utc, hist, avg_goal, sos_att, sos_def, penalita_map,
 
     core_keys = ("1 (Casa)", "X (Pareggio)", "2 (Trasferta)", "Over 2.5", "Under 2.5", "Goal (BTTS)", "No Goal")
     best_mkt, best_prob = max(((k, probs[k]) for k in core_keys), key=lambda x: x[1])
+
+    mg_best = ("", 0.0)
+    if multigol_probs:
+        mg_best = max(multigol_probs.items(), key=lambda x: x[1])
 
     frazioni_best = []
     if ABILITA_MERCATI_FRAZIONI:
@@ -714,6 +743,8 @@ def stima_match(c, t, match_utc, hist, avg_goal, sos_att, sos_def, penalita_map,
         "probs": probs,
         "best_mkt": best_mkt,
         "best_prob": best_prob,
+        "multigol_probs": multigol_probs,
+        "mg_best": mg_best,
         "frazioni_best": frazioni_best,
         "lam_c": lam_c,
         "lam_t": lam_t,
@@ -1035,6 +1066,9 @@ for m in prossime:
 
     f_1t = next((f"{k} ({p*100:.1f}%)" for k, p in st_res["frazioni_best"] if k.endswith(" 1T")), "")
     f_2t = next((f"{k} ({p*100:.1f}%)" for k, p in st_res["frazioni_best"] if k.endswith(" 2T")), "")
+    mg_probs = st_res.get("multigol_probs", {})
+    mg_best_name, mg_best_prob = st_res.get("mg_best", ("", 0.0))
+    mg_best_str = f"{mg_best_name} ({mg_best_prob*100:.1f}%)" if mg_best_name else ""
 
     analisi.append({
         "m": m, "mkt": scelto_mkt, "prob": scelto_prob, "qr": qr, "book": book,
@@ -1055,6 +1089,13 @@ for m in prossime:
         "riposo_c": st_res["rest_c"] if st_res["rest_c"] is not None else "",
         "riposo_t": st_res["rest_t"] if st_res["rest_t"] is not None else "",
         "shadow_1t": f_1t, "shadow_2t": f_2t,
+        "multigol_best": mg_best_str,
+        "mg_1_2": round(mg_probs.get("Multigol 1-2", 0.0), 4) if mg_probs else "",
+        "mg_1_3": round(mg_probs.get("Multigol 1-3", 0.0), 4) if mg_probs else "",
+        "mg_1_4": round(mg_probs.get("Multigol 1-4", 0.0), 4) if mg_probs else "",
+        "mg_2_4": round(mg_probs.get("Multigol 2-4", 0.0), 4) if mg_probs else "",
+        "mg_2_5": round(mg_probs.get("Multigol 2-5", 0.0), 4) if mg_probs else "",
+        "mg_3_5": round(mg_probs.get("Multigol 3-5", 0.0), 4) if mg_probs else "",
         "h2h_n": st_res["h2h_35"]["n_h2h"],
         "h2h_gol_med": st_res["h2h_35"]["media_gol_h2h"] if st_res["h2h_35"]["media_gol_h2h"] is not None else "",
         "h2h_over35_raw": round(st_res["h2h_35"]["over_35_h2h"], 4) if st_res["h2h_35"]["over_35_h2h"] is not None else "",
@@ -1112,6 +1153,14 @@ for mr in match_rows:
         f"- {mr['data_utc']} | {mr['casa']} vs {mr['trasferta']} | H2H n={mr['h2h_n']} (gol {gol_txt}, O3.5 raw {h2h_txt}) | "
         f"Over 3.5: {mr['prob_over35']*100:.1f}% | Under 3.5: {mr['prob_under35']*100:.1f}%"
     )
+
+if ABILITA_MULTIGOL and match_rows:
+    print("\n=== MULTIGOL (STIME POISSON / DIXON-COLES) ===")
+    for mr in match_rows:
+        print(
+            f"- {mr['data_utc']} | {mr['casa']} vs {mr['trasferta']} | Top: {mr['multigol_best']} | "
+            f"1-3: {mr['mg_1_3']*100:.1f}% | 2-4: {mr['mg_2_4']*100:.1f}% | 2-5: {mr['mg_2_5']*100:.1f}%"
+        )
 
 if diagnosi_rows:
     salva_csv_atomico(
@@ -1197,7 +1246,10 @@ if match_rows:
             "data_utc", "casa", "trasferta", "mercato", "prob_modello",
             "quota_min", "quota_med", "book_med", "quota_max", "book_max",
             "sharp_ref", "ev", "edge_mkt", "xg_casa", "xg_trasf", "riposo_c", "riposo_t",
-            "shadow_1t", "shadow_2t", "h2h_n", "h2h_gol_med", "h2h_over35_raw", "prob_over35", "prob_under35", "forma_c", "forma_t", "problemi_c", "problemi_t", "verdetto",
+            "shadow_1t", "shadow_2t",
+            "multigol_best", "mg_1_2", "mg_1_3", "mg_1_4", "mg_2_4", "mg_2_5", "mg_3_5",
+            "h2h_n", "h2h_gol_med", "h2h_over35_raw", "prob_over35", "prob_under35",
+            "forma_c", "forma_t", "problemi_c", "problemi_t", "verdetto",
         ],
         match_rows,
     )
