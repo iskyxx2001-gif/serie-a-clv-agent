@@ -85,6 +85,15 @@ SHARP_BOOK_WEIGHTS = {
 }
 SHARP_KEYWORDS = ("pinnacle", "matchbook", "betfair")
 
+# --- CARTELLINI GIALLI / ROSSI GIOCATORI (SHADOW / REPORT) ---
+ABILITA_CARTELLINI_GIOCATORI = True
+CSV_GIOCATORI_CARTELLINI = "giocatori_cartellini_serie_a.csv"
+CSV_REPORT_CARTELLINI = "report_cartellini_giocatori.csv"
+DEFAULT_MINUTI_GIOCATORE = 75.0
+DEFAULT_GIALLI_PER_90 = 0.22
+DEFAULT_ROSSI_PER_90 = 0.012
+CARTELLINI_FATTORE_ARBITRO_DEFAULT = 1.0
+
 # --- GESTIONE BANKROLL & ESPOSIZIONE ---
 BANKROLL_VIRTUALE = 500.0          # alzato da 100€ a 500€
 USA_FLAT_STAKE = True
@@ -359,6 +368,86 @@ def analizza_andamento_e_problemi(sq: str, hist: list, avg_goal: float, penalita
         "note_infortuni": note_ass or ("nessuna nota CSV" if pen == 1.0 else f"penalità {pen:.2f}"),
         "problemi": ", ".join(problemi) if problemi else "nessuno",
         "fattore_problemi": round(fattore_problemi, 3),
+    }
+
+
+def carica_giocatori_cartellini_csv(path: str) -> list:
+    """Carica statistiche per giocatore (gialli/90, rossi/90, minuti attesi, ruolo, squadra, arbitro/match)."""
+    rows = []
+    if not os.path.exists(path) or os.path.getsize(path) == 0:
+        return rows
+    with open(path, "r", newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            sq = norm(row.get("squadra", ""))
+            giocatore = (row.get("giocatore") or row.get("nome") or "").strip()
+            if not sq or not giocatore:
+                continue
+            try:
+                y90 = float(row.get("gialli_per_90") or DEFAULT_GIALLI_PER_90)
+            except (TypeError, ValueError):
+                y90 = DEFAULT_GIALLI_PER_90
+            try:
+                r90 = float(row.get("rossi_per_90") or DEFAULT_ROSSI_PER_90)
+            except (TypeError, ValueError):
+                r90 = DEFAULT_ROSSI_PER_90
+            try:
+                min_att = float(row.get("minuti_attesi") or DEFAULT_MINUTI_GIOCATORE)
+            except (TypeError, ValueError):
+                min_att = DEFAULT_MINUTI_GIOCATORE
+            try:
+                fatt_arb = float(row.get("fattore_arbitro") or CARTELLINI_FATTORE_ARBITRO_DEFAULT)
+            except (TypeError, ValueError):
+                fatt_arb = CARTELLINI_FATTORE_ARBITRO_DEFAULT
+            rows.append({
+                "squadra": sq,
+                "giocatore": giocatore,
+                "ruolo": (row.get("ruolo") or "").strip(),
+                "gialli_per_90": max(0.0, min(1.5, y90)),
+                "rossi_per_90": max(0.0, min(0.5, r90)),
+                "minuti_attesi": max(1.0, min(95.0, min_att)),
+                "fattore_arbitro": max(0.6, min(1.6, fatt_arb)),
+                "diffidato": (row.get("diffidato") or "").strip().lower() in ("1", "si", "sì", "true", "yes"),
+            })
+    print(f"[Cartellini] Caricati {len(rows)} giocatori da {path}.")
+    return rows
+
+
+def stima_cartellini_giocatore(player: dict, match_info: dict, d_sq: dict, d_opp: dict) -> dict:
+    """Stima lambda e probabilità (Poisson) di giallo, rosso e almeno 1 cartellino per giocatore."""
+    min_ratio = player["minuti_attesi"] / 90.0
+    fatt_arb = player["fattore_arbitro"]
+
+    # Aggiustamento contestuale leggero: ritmo partita (xG attesi) e problemi difensivi/infortuni
+    xg_tot = match_info.get("xg_tot", 2.6)
+    fatt_ritmo = max(0.85, min(1.20, xg_tot / 2.6))
+    fatt_diff = 1.08 if player.get("diffidato") else 1.0
+    fatt_problemi = 1.06 if "difesa_fragile" in (d_sq.get("problemi") or "") else 1.0
+    fatt_panchina = 1.05 if (d_sq.get("panchina_ok") or "").strip().lower() == "corta" else 1.0
+
+    mult = fatt_arb * fatt_ritmo * fatt_diff * fatt_problemi * fatt_panchina
+    lam_giallo = max(0.01, player["gialli_per_90"] * min_ratio * mult)
+    lam_rosso = max(0.001, player["rossi_per_90"] * min_ratio * (0.5 * (1.0 + mult)))
+
+    p_giallo = 1.0 - math.exp(-lam_giallo)
+    p_rosso = 1.0 - math.exp(-lam_rosso)
+    p_qualsiasi = 1.0 - math.exp(-(lam_giallo + lam_rosso))
+
+    return {
+        "data_utc": match_info["d"],
+        "match": f"{match_info['c']} vs {match_info['t']}",
+        "squadra": player["squadra"],
+        "giocatore": player["giocatore"],
+        "ruolo": player["ruolo"],
+        "minuti_attesi": round(player["minuti_attesi"], 1),
+        "diffidato": "si" if player.get("diffidato") else "no",
+        "lam_giallo": round(lam_giallo, 3),
+        "prob_giallo": round(p_giallo, 4),
+        "quota_fair_giallo": round(1.0 / max(p_giallo, 1e-4), 2),
+        "lam_rosso": round(lam_rosso, 4),
+        "prob_rosso": round(p_rosso, 4),
+        "quota_fair_rosso": round(1.0 / max(p_rosso, 1e-5), 2),
+        "prob_qualsiasi_cartellino": round(p_qualsiasi, 4),
+        "quota_fair_qualsiasi": round(1.0 / max(p_qualsiasi, 1e-4), 2),
     }
 
 
@@ -932,6 +1021,7 @@ quotes, odds_raw_pairs, mercati_visti = fetch_odds(ODDS_API_KEY)
 xg_map = carica_xg_csv(CSV_XG_STORICO)
 penalita_map = carica_assenze_csv(CSV_ASSENZE)
 assenze_info = carica_dettaglio_assenze_csv(CSV_ASSENZE)
+giocatori_cartellini_raw = carica_giocatori_cartellini_csv(CSV_GIOCATORI_CARTELLINI) if ABILITA_CARTELLINI_GIOCATORI else []
 
 now = datetime.now(timezone.utc)
 hist, fut = [], []
@@ -1104,6 +1194,7 @@ for m in prossime:
         "forma_c": d_c.get("forma", ""), "forma_t": d_t.get("forma", ""),
         "problemi_c": d_c.get("problemi", ""), "problemi_t": d_t.get("problemi", ""),
         "verdetto": verdetto,
+        "_xg_tot": round(st_res["lam_c"] + st_res["lam_t"], 2),
     })
 
     if ABILITA_MERCATI_FRAZIONI and CONSENTI_FRAZIONI_IN_SCHEDINE:
@@ -1230,6 +1321,52 @@ if MOSTRA_MULTIPLA_TRACKING:
     if len(gioca_pool) >= 4:
         best_4 = max(itertools.combinations(gioca_pool[:7], 4), key=lambda combo: sum(c["ev"] for c in combo))
         registra_schedina("TRACKING 4X", "SOLO LOG", list(best_4), [], is_combo=True, save_csv=False)
+
+# --- CARTELLINI GIALLI / ROSSI GIOCATORI (SHADOW / REPORT) ---
+cartellini_rows = []
+if ABILITA_CARTELLINI_GIOCATORI and giocatori_cartellini_raw and match_rows:
+    match_by_team = {}
+    for mr in match_rows:
+        m_ctx = {
+            "d": mr["data_utc"],
+            "c": mr["casa"],
+            "t": mr["trasferta"],
+            "xg_tot": mr.get("_xg_tot", 2.6),
+        }
+        match_by_team[mr["casa"]] = (m_ctx, "casa")
+        match_by_team[mr["trasferta"]] = (m_ctx, "trasferta")
+
+    for pl in giocatori_cartellini_raw:
+        sq = pl["squadra"]
+        if sq not in match_by_team:
+            continue
+        m_ctx, lato = match_by_team[sq]
+        opp = m_ctx["t"] if lato == "casa" else m_ctx["c"]
+        d_sq = diagnosi_map.get(sq, {})
+        d_opp = diagnosi_map.get(opp, {})
+        cartellini_rows.append(stima_cartellini_giocatore(pl, m_ctx, d_sq, d_opp))
+
+    cartellini_rows.sort(key=lambda r: (r["prob_giallo"], r["prob_rosso"]), reverse=True)
+    print("\n=== PROBABILITÀ CARTELLINI GIALLI / ROSSI GIOCATORI (TOP 15) ===")
+    for cr in cartellini_rows[:15]:
+        diff_txt = " [DIFFIDATO]" if cr["diffidato"] == "si" else ""
+        print(
+            f"- {cr['match']} | {cr['squadra']} | {cr['giocatore']} ({cr['ruolo'] or 'n/d'}){diff_txt} | "
+            f"Min {cr['minuti_attesi']:.0f} | Giallo {cr['prob_giallo']*100:4.1f}% (@{cr['quota_fair_giallo']:.2f}) | "
+            f"Rosso {cr['prob_rosso']*100:4.2f}% (@{cr['quota_fair_rosso']:.2f})"
+        )
+    salva_csv_atomico(
+        CSV_REPORT_CARTELLINI,
+        [
+            "data_utc", "match", "squadra", "giocatore", "ruolo", "minuti_attesi", "diffidato",
+            "lam_giallo", "prob_giallo", "quota_fair_giallo",
+            "lam_rosso", "prob_rosso", "quota_fair_rosso",
+            "prob_qualsiasi_cartellino", "quota_fair_qualsiasi",
+        ],
+        cartellini_rows,
+    )
+elif ABILITA_CARTELLINI_GIOCATORI:
+    print(f"\n[Cartellini] Nessun dato in {CSV_GIOCATORI_CARTELLINI} (colonne attese: squadra,giocatore,ruolo,gialli_per_90,rossi_per_90,minuti_attesi,fattore_arbitro,diffidato).")
 
 # --- EXPORT CSV ATOMICO ---
 if rows_op:
