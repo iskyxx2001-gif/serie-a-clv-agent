@@ -1,5 +1,5 @@
 squadra,forma,media_gf,media_ga,penalita,problemi,fattore_problemi,giocatori_mancanti,motivo_assenze,panchina_ok,panchina_riserve,note_infortuni
-AC Milan,WWWWD,2.0,0.6,0.95,infortuni_rilevati,0.97,Nome1; Nome2,infortunio,corta,Riserva1; Riserva2,out: Nome1; Nome2 | (infortunio) | panchina: corta | rientri da valutare
+AC Milan,WWWWD,2.0,0.6,0.95,infortuni_rilevati,0.97,Rabiot; Gabbia; Saelemaekers; Chukwueze,infortunio,corta,Tomori; Loftus-Cheek; Jashari; Camarda; F. Terracciano; Hutchinson,out: Rabiot; Gabbia; Saelemaekers; Chukwueze | (infortunio) | panchina: corta | Rientri nel 2027
 AC Monza,LWLWW,1.4,1.2,1.0,nessuno,1.0,,,,,nessuna nota CSV
 ACF Fiorentina,DLLWL,1.0,1.6,1.0,calo_attacco,1.0,,,,,nessuna nota CSV
 AS Roma,WWWLL,2.6,0.8,1.0,nessuno,1.0,,,,,nessuna nota CSV
@@ -9,7 +9,7 @@ Cagliari Calcio,WLLLD,0.4,1.2,1.0,"senza_vittorie_4, calo_attacco",1.0,,,,,nessu
 Como 1907,LWWLW,1.4,1.0,1.0,nessuno,1.0,,,,,nessuna nota CSV
 Genoa CFC,LWLDL,1.0,2.2,1.0,"senza_vittorie_3, calo_attacco, difesa_fragile",1.0,,,,,nessuna nota CSV
 Juventus FC,DWLWL,2.2,1.4,1.0,nessuno,1.0,,,,,nessuna nota CSV
-SSC Napoli,DWDLD,0.6,0.6,0.96,"senza_vittorie_3, calo_attacco, infortuni_rilevati",1.0,Nome3,squalifica,si,Riserva3; Riserva4,out: Nome3 | (squalifica) | panchina: si | out 1 giornata
+SSC Napoli,DWDLD,0.6,0.6,0.96,"senza_vittorie_3, calo_attacco, infortuni_rilevati",1.0,Rrahmani; De Bruyne; Giovane; Lucca; Buongiorno; Beukema; Meret; Vergara,misto,corta,Anguissa; Lobotka; Alisson Santos; Neres,out: Rrahmani; De Bruyne; Giovane; Lucca; Buongiorno; Beukema; Meret; Vergara | (misto) | panchina: corta | Rrahmani fuori mercato; rientri scaglionati
 Torino FC,DLLDD,1.4,1.8,1.0,senza_vittorie_5,1.0,,,,,nessuna nota CSV
 Udinese Calcio,LDWLL,1.0,2.0,1.0,calo_attacco,1.0,,,,,nessuna nota CSV
 Venezia FC,WLDWD,0.8,1.2,1.0,calo_attacco,1.0,,,,,nessuna nota CSV
