@@ -1,3 +1,3 @@
-squadra,penalita
-AC Milan,0.95
-SSC Napoli,0.96
+squadra,penalita,giocatori_mancanti,motivo_assenze,panchina_ok,panchina_riserve,note
+AC Milan,0.95,"Nome1; Nome2",infortunio,corta,"Riserva1; Riserva2","rientri da valutare"
+SSC Napoli,0.96,"Nome3",squalifica,si,"Riserva3; Riserva4","out 1 giornata"
