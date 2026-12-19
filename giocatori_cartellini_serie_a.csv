@@ -1,0 +1,7 @@
+squadra,giocatore,ruolo,gialli_per_90,rossi_per_90,minuti_attesi,fattore_arbitro,diffidato,falli_per_90,linea_falli
+AC Milan,Strahinja Pavlovic,DC,0.34,0.025,85,1.12,no,1.95,1.5
+AC Milan,Youssouf Fofana,CC,0.28,0.012,82,1.12,no,1.70,1.5
+AC Milan,Theo Hernandez,TS,0.26,0.015,85,1.12,si,1.55,1.5
+SSC Napoli,Frank Anguissa,CC,0.29,0.015,80,1.10,si,2.10,1.5
+SSC Napoli,Stanislav Lobotka,CC,0.21,0.008,84,1.10,no,1.30,1.5
+SSC Napoli,Alessandro Buongiorno,DC,0.25,0.012,70,1.10,no,1.60,1.5
