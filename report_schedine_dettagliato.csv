@@ -1,7 +1,7 @@
 tipo,badge,n_eventi,eventi,prob_stimata,quota_tot,ev,stake_pct,stake_eur,potenziale_eur
-SINGOLA #1,CORE / GIOCA,1,AC Milan vs Como 1907 [1 (Casa) @2.64 MyBookie.ag [w-med]],0.5102,2.64,0.3461,2.0,10.0,26.38
+SINGOLA #1,CORE / GIOCA,1,AC Milan vs Como 1907 [1 (Casa) @2.61 William Hill [w-med]],0.5102,2.61,0.3319,2.0,10.0,26.11
 SINGOLA #2,CORE / GIOCA,1,Torino FC vs Cagliari Calcio [Over 2.5 @2.08 Unibet (SE) [w-med]],0.5983,2.08,0.2458,2.0,10.0,20.82
-SINGOLA #3,CORE / GIOCA,1,ACF Fiorentina vs Bologna FC 1909 [Over 2.5 @1.90 Nordic Bet [w-med]],0.6245,1.9,0.1877,2.0,10.0,19.02
+SINGOLA #3,CORE / GIOCA,1,ACF Fiorentina vs Bologna FC 1909 [Over 2.5 @1.90 Nordic Bet [w-med]],0.6245,1.9,0.1869,2.0,10.0,19.01
 SINGOLA #4,CORE / GIOCA,1,AS Roma vs Juventus FC [Over 2.5 @1.66 Betsson [w-med]],0.6978,1.66,0.1602,2.0,10.0,16.63
-VALORE DOPPIA,SATELLITE / GIOCA,2,AC Milan vs Como 1907 [1 (Casa) @2.64 MyBookie.ag [w-med]] ; Torino FC vs Cagliari Calcio [Over 2.5 @2.08 Unibet (SE) [w-med]],0.3053,5.49,0.6769,1.0,5.0,27.47
-VALORE TRIPLA,SATELLITE / GIOCA,3,AC Milan vs Como 1907 [1 (Casa) @2.64 MyBookie.ag [w-med]] ; Torino FC vs Cagliari Calcio [Over 2.5 @2.08 Unibet (SE) [w-med]] ; ACF Fiorentina vs Bologna FC 1909 [Over 2.5 @1.90 Nordic Bet [w-med]],0.1906,10.45,0.9917,0.5,2.5,26.12
+VALORE DOPPIA,SATELLITE / GIOCA,2,AC Milan vs Como 1907 [1 (Casa) @2.61 William Hill [w-med]] ; Torino FC vs Cagliari Calcio [Over 2.5 @2.08 Unibet (SE) [w-med]],0.3053,5.44,0.6593,1.0,5.0,27.18
+VALORE TRIPLA,SATELLITE / GIOCA,3,AC Milan vs Como 1907 [1 (Casa) @2.61 William Hill [w-med]] ; Torino FC vs Cagliari Calcio [Over 2.5 @2.08 Unibet (SE) [w-med]] ; ACF Fiorentina vs Bologna FC 1909 [Over 2.5 @1.90 Nordic Bet [w-med]],0.1906,10.33,0.9694,0.5,2.5,25.83
